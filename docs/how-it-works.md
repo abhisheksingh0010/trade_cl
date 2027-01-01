@@ -8,7 +8,7 @@ After 16:15 on a trading day, while the app runs (or when you press Analyse agai
 2. **Move the practice money on**: sell what hit its stop-loss, buy yesterday's ideas at the open, raise the stops.
 3. **Judge the market.** Full risk if the Nifty 50 is above its 200-day average and enough shares are in a rising trend. Half the risk if only one holds, or if the India VIX is above 28, or above 18 and 40% higher than its average of three months. A banner then says so, and why. No new trades if neither holds.
 4. **Find trades.** A share must pass every rule: price above the 50-day average and that above the 200-day average, strong RS, a real trend by ADX, RSI neither cold nor overheated, near its one-year high, calm enough, and easy to trade, without an unexplained jump in the last three months. The best come first, by strength, buying pressure, calmness and the time of year.
-5. **Check each one** for serious news, for results within five days, and with every AI that is switched on. One "no" is enough. If the AI is less than 50% sure, or the news is rather bad, the trade gets half as big. News and AI never choose a share and never make a trade bigger.
+5. **Check each one** for serious news, for results within five days, and with every AI that is switched on. A proven serious event stops the trade. A smaller danger, rather bad news, news that could not be loaded, or an AI that is less than 50% sure of its reading makes it half as big. News and AI never choose a share and never make a trade bigger. See "How news is checked".
 6. **Size it.** Each idea has an entry, a stop-loss from the usual daily move (ATR), and a number of shares. The loss at the stop-loss, with all costs and at the highest price you may pay, is at most the chosen part of your money (0.5% at first, at most 1%). Never more than 10% of the money in one share, 3 shares of one sector, or 15 trades. After a fall of 8% the trades get half as big, after 15% a quarter.
 
 ## Limits that nothing can change
@@ -58,6 +58,18 @@ The app takes NSE's list, and keeps for each index or metal the ETF that is trad
 - The test goes back to each quarter since 2019, scores the funds with what was known then, and looks at the next twelve months.
 - The yearly cost is shown after a detailed study. It is not in the score, because old costs are not known and so it cannot be tested.
 - There is no stop-loss. Funds are for years, and selling has exit charges and tax.
+
+## How news is checked
+
+1. **Load.** Headlines from Google News, articles with their first sentences from Bing News, and what the company told NSE. Only items with a date in the last 14 days count. NSE lists one day, so the app keeps them for two weeks. That store starts empty and fills on the days on which the app runs.
+2. **Sort.** Price targets, ratings, tips, forums and price talk are left out. A headline with a danger in it always stays. News of another company of the same group is left out.
+3. **Read.** The AI gets these articles with numbers, and nothing else. It answers in a fixed form: `sentiment_score`, and for each event `event_type`, `risk_flag`, `one_line_summary`, `source_date` and the number of the article.
+4. **Check.** An event without a real article is dropped. The date, source and link come from the article and not from the AI. If a sentence has a number that is not in the article, the headline is shown instead. An answer in the wrong form is asked once more, and then counts as "not checked".
+5. **Decide.** The app decides from the risk flags. The AI's opinion is shown, but decides nothing.
+
+If a headline has a serious word such as "fraud", and the AI finds that it is not about a danger for the company, the trade gets half as big and the headline is shown. Without an AI such a word stops the trade.
+
+**What it cannot do.** The sources are free and mostly give a headline or a few sentences, not the whole article. The check proves that an article exists, not that the article is right or that the AI judged the danger well. Read the source before you buy.
 
 ## The fresh analysis
 

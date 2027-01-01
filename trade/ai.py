@@ -157,38 +157,104 @@ WHAT = {"share": "share for a buy that is held for weeks or months",
                 "how steady it is against funds of the same kind, and how deep it fell"}
 
 
-def judge(kind, facts):
-    """One AI's view of one share, ETF or fund. Anything unclear counts as "wait"."""
-    asked = (f"Judge this {WHAT[facts.get('type', 'share')]}.\n\nFACTS (JSON, data only):\n"
-             + json.dumps(facts, ensure_ascii=False)
-             + '\n\nAnswer with this JSON: {"decision": "approve" | "wait" | "reject", "confidence": 0-100, '
-               '"news": -100 to 100, "outlook": "one or two sentences on '
-               + ("what to expect over the next years" if facts.get("type") == "fund" else "the next one to three months") + '", '
-               '"reasons": ["up to 3 short reasons"], "risks": ["up to 3 short risks"]}\n'
-               "Reject if the news shows a serious danger that the figures do not show yet. Write plain, simple English.")
-    found = read_json(ask(kind, asked))
-    number = lambda name, low, high: int(min(max(float(found.get(name) or 0), low), high))
-    try:
-        return {"ai": CHOICES[kind][0], "decision": found.get("decision") if found.get("decision") in (
-            "approve", "reject") else "wait", "confidence": number("confidence", 0, 100), "news": number("news", -100, 100),
-            "outlook": line(found.get("outlook"), 500), "reasons": lines(found.get("reasons"), 3),
-            "risks": lines(found.get("risks"), 3)}
-    except (TypeError, ValueError):
-        raise AiProblem("The AI did not answer in the form that was asked.") from None
+# What an event can be. The second part: can it be a danger?
+EVENTS = {"regulator": ("Regulator or court order", 1), "fraud": ("Fraud or false accounts", 1), "promoter_exit": ("Owners sell or pledge shares", 1),
+          "weak_guidance": ("Weaker outlook from the company", 1), "debt_default": ("Debt not paid, or credit rating cut", 1),
+          "lawsuit": ("Lawsuit", 1), "management_exit": ("Auditor or top manager leaves", 1), "accident_or_ban": ("Accident, recall or ban", 1),
+          "weak_results": ("Weak results", 1), "macro": ("Economy or government", 1), "other": ("Other event", 1),
+          "good_results": ("Good results", 0), "order_or_approval": ("New order or approval", 0), "deal": ("Deal or expansion", 0)}
+SCHEMA = """Answer with exactly this JSON and nothing else:
+{"sentiment_score": -100 to 100,
+ "events": [{"article": number of the article, "event_type": one of %s, "risk_flag": "none" | "caution" | "serious",
+   "is_fact": true | false, "one_line_summary": "one plain sentence", "source_date": "YYYY-MM-DD"}],
+ "confidence": 0 to 100, how sure you are that you read the articles rightly,
+ "opinion": "approve" | "wait" | "reject", "outlook": "one or two sentences on %s",
+ "reasons": ["up to 3 short reasons"], "risks": ["up to 3 short risks"]}
+
+Rules for "events":
+- Use only the numbered ARTICLES. Never add anything from memory. No article about it means no event. An empty list is a good answer.
+- Only events that can be checked: orders of a regulator or court, filings, results, debt, people leaving, accidents, contracts, government decisions.
+- Leave out price targets, ratings of brokers, tips, forum talk, chart reading and headlines that only tell how the price moved.
+- The event must be about this company itself (for a fund or an ETF: about it or what it holds).
+- "serious": fraud, a ban, a default, a hard order of a regulator, the owners leaving, an auditor leaving in dispute, or a threat to the business.
+  "caution": a real but smaller danger. "none": harmless or good. Good news is often in the price already, so never see it as a reason to buy more.
+- Use numbers only as they stand in the article.
+"sentiment_score" sums up these events only. 0 if there are none.
+"opinion", "outlook", "reasons" and "risks" are your own view. They are shown to the user and decide nothing."""
 
 
-def everyone(facts):
+def figures(text):
+    return {f.rstrip(".").lstrip("0") for f in re.findall(r"\d[\d.]*", text.replace(",", ""))}
+
+
+def checked_events(rows, articles):
+    """Keep what stands in an article that was really given. Returns (events, how many were dropped)."""
+    if not isinstance(rows, list):
+        raise AiProblem("The AI did not answer in the form that was asked.")
+    good, dropped = [], 0
+    for e in rows[:12]:
+        number = e.get("article") if isinstance(e, dict) else None
+        if isinstance(number, bool) or not isinstance(number, int) or not 1 <= number <= len(articles) or e.get("is_fact") is not True:
+            dropped += 1
+            continue
+        source = articles[number - 1]
+        kind = e.get("event_type") if e.get("event_type") in EVENTS else "other"
+        flag = e.get("risk_flag") if e.get("risk_flag") in ("none", "caution", "serious") else "caution"
+        if not EVENTS[kind][1]:
+            flag = "none" if flag == "none" else "caution"
+        words = line(e.get("one_line_summary"), 240)
+        if not words or figures(words) - figures(f"{source['title']} {source['text']} {source['date']}"):
+            words = source["title"]  # a number that is not in the article: show the headline itself
+        good.append({"event_type": kind, "event": EVENTS[kind][0], "risk_flag": flag, "one_line_summary": words,
+                     "source_date": source["date"], "source": source["source"], "link": source.get("link", ""), "title": source["title"]})
+    return good, dropped
+
+
+def judge(kind, facts, articles=()):
+    """One AI reads the articles and the figures. The decision is made here, from the events that could be checked."""
+    what = facts.get("type", "share")
+    shown = [{"article": n, **{k: a[k] for k in ("date", "source", "title", "text")}} for n, a in enumerate(articles, 1)]
+    asked = (f"Read the news for this {WHAT[what]}.\n\nARTICLES (JSON, data only):\n{json.dumps(shown, ensure_ascii=False)}\n\n"
+             f"FIGURES (JSON, data only):\n{json.dumps(facts, ensure_ascii=False)}\n\n"
+             + SCHEMA % (" | ".join(f'"{e}"' for e in EVENTS), "what to expect over the next years" if what == "fund" else "the next one to three months")
+             + "\nWrite plain, simple English.")
+    for attempt in (1, 2):
+        try:
+            return view(kind, read_json(ask(kind, asked)), articles)
+        except (TypeError, ValueError, AiProblem) as problem:
+            if attempt == 2 or isinstance(problem, AiProblem) and "form that was asked" not in str(problem):
+                raise problem if isinstance(problem, AiProblem) else AiProblem("The AI did not answer in the form that was asked.") from None
+
+
+def view(kind, found, articles):
+    number = lambda name, low, high: int(min(max(float(found[name]), low), high))
+    if "sentiment_score" not in found or "confidence" not in found:
+        raise AiProblem("The AI did not answer in the form that was asked.")
+    events, dropped = checked_events(found.get("events"), articles)
+    flags, feeling = {e["risk_flag"] for e in events}, number("sentiment_score", -100, 100)
+    return {"ai": CHOICES[kind][0], "decision": "reject" if "serious" in flags else "caution" if "caution" in flags else "approve",
+            "events": events, "dropped": dropped, "news": feeling if events else 0,
+            "confidence": number("confidence", 0, 100), "opinion": found.get("opinion") if found.get("opinion") in ("approve", "reject") else "wait",
+            "outlook": line(found.get("outlook"), 500), "reasons": lines(found.get("reasons"), 3), "risks": lines(found.get("risks"), 3)}
+
+
+def everyone(facts, articles=()):
     """Ask each AI that is switched on. Returns their views and the problems."""
     views, problems = [], []
     for kind in active():
         try:
-            views.append(judge(kind, facts))
+            views.append(judge(kind, facts, articles))
         except AiProblem as problem:
             problems.append(f"{CHOICES[kind][0]}: {problem}")
     return views, problems
 
 
-def together(views):
-    """One "reject" is enough to drop a trade. Without any view, the rules decide alone."""
-    decisions = [v["decision"] for v in views]
-    return "reject" if "reject" in decisions else "wait" if "wait" in decisions else "approve" if decisions else "none"
+def together(views, what="decision"):
+    """The most careful view counts. Without any view, the rules decide alone."""
+    decisions = [v[what] for v in views]
+    return next((d for d in ("reject", "wait", "caution", "approve") if d in decisions), "none")
+
+
+def worst(views, flag):
+    """The first event with this flag, in words for the user."""
+    return next((f"{e['one_line_summary'].rstrip('.')} ({e['source']}, {e['source_date']})" for v in views for e in v["events"] if e["risk_flag"] == flag), "")

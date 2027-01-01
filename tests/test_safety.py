@@ -107,11 +107,12 @@ class Risk(Case):
 
     def test_doubt_only_makes_trades_smaller(self):
         view = {"confidence": 80, "news": 10}
-        fine = {"views": [view], "news": {"score": 0}}
+        fine = {"views": [view], "ai": "approve", "ai_problems": [], "news": {"score": 0, "grave": [], "missing": False}}
         self.assertEqual(engine.doubt(fine), "")
         self.assertEqual(engine.doubt({**fine, "views": []}), "")
         for bad in ({**fine, "views": [{**view, "confidence": 30}]}, {**fine, "views": [view, {**view, "news": -50}]},
-                    {**fine, "news": {"score": -40}}):
+                    {**fine, "news": {**fine["news"], "score": -40}}, {**fine, "news": {**fine["news"], "missing": True}},
+                    {**fine, "views": [], "ai_problems": ["x"]}):
             self.assertIn("Half", engine.doubt(bad))
 
 

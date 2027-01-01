@@ -390,6 +390,8 @@ def feed(url):
             except ValueError:
                 pass
         link = get("link")
+        if re.match(r"https?://www\.bing\.com/", link):  # Bing wraps the address of the article
+            link = (urllib.parse.parse_qs(urllib.parse.urlsplit(link).query).get("url") or [""])[0]
         items.append({"title": get("title")[:300], "link": link if link.startswith("https://") else "",
                       "text": get("description")[:400], "time": when.isoformat(timespec="minutes") if when else "",
                       "source": get("source")[:60]})
@@ -398,7 +400,17 @@ def feed(url):
 
 def google_news(words, days=7, most=12):
     query = urllib.parse.quote(f"{words} when:{days}d")
-    return feed(f"https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en")[:most]
+    items = feed(f"https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en")[:most]
+    return [{**i, "text": ""} for i in items]  # its text is only the headline again
+
+
+def bing_news(words, most=12):
+    """News with the first sentences of each article, which Google's feed does not give."""
+    items = feed(f"https://www.bing.com/news/search?q={urllib.parse.quote(words)}&format=rss&cc=in&setlang=en-IN")
+    for item in items:
+        place = urllib.parse.urlsplit(item["link"]).netloc
+        item["source"] = item["source"] or (place[4:] if place.startswith("www.") else place) or "Bing News"
+    return items[:most]
 
 
 def company_key(name):
@@ -406,11 +418,20 @@ def company_key(name):
 
 
 def filings():
-    """What companies told NSE in the last day, by company."""
+    """What companies told NSE, by company. NSE lists one day, so the last two weeks are kept here."""
+    path, since = HOME / "filings.json", (now() - timedelta(days=14)).isoformat()
     found = {}
+    for company, rows in (json.loads(path.read_text()) if path.exists() else {}).items():
+        rows = [r for r in rows if r["time"] >= since]
+        if rows:
+            found[company] = rows
     for item in feed(f"{NSE}/content/RSS/Online_announcements.xml"):
-        found.setdefault(company_key(item["title"]), []).append(
-            {**item, "title": item["text"].split("|SUBJECT:")[-1].strip() or "Announcement", "source": "NSE filing"})
+        text, _, subject = item["text"].partition("|SUBJECT:")
+        row = {**item, "title": subject.strip() or "Announcement", "text": text.strip(), "source": "NSE filing"}
+        rows = found.setdefault(company_key(item["title"]), [])
+        if item["time"] and not any(r["time"] == row["time"] and r["text"] == row["text"] for r in rows):
+            rows.append(row)
+    write(path, json.dumps(found).encode())
     return found
 
 

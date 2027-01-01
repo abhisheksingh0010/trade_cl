@@ -40,7 +40,15 @@ Under **Settings** you can switch on one or more:
 - OpenAI or Anthropic with a paid key.
 - Any other model with the OpenAI format, such as [Ollama](https://ollama.com), which runs free on your own computer.
 
-The AI reads the news and the figures. It may turn a trade down. It can make a trade smaller. It can never choose a share or raise your risk. Without an AI the app works too.
+The AI gets only articles and filings with a date in the last 14 days, and must name the article for every fact. The app checks that, and then decides itself:
+
+| Found in the news | What happens |
+|---|---|
+| Serious, such as fraud, a ban, debt not paid, or owners leaving | No trade |
+| A smaller danger, or the news could not be checked | Half the size |
+| Nothing bad, or good news | The trade stays as it is. Good news never makes it bigger |
+
+Price targets, tips, forum talk and price headlines are left out. The AI's own opinion is shown apart from the facts and decides nothing. The AI can never choose a share or raise your risk. Without an AI, the app looks for serious words in the headlines.
 
 ## Alerts
 
@@ -77,4 +85,4 @@ More in [how it works](docs/how-it-works.md) and [what it is based on](docs/rese
 - All data stays in the folder `data` on your computer. Keys are in a file that only you can read. Nothing of it goes to GitHub.
 - Only your own computer can open the app.
 - It is for your own use. Giving tips to others may need a registration with SEBI.
-- Prices come from Yahoo, fund prices and costs from AMFI, lists and deals from NSE, news from Google News. They are free and may change or stop.
+- Prices come from Yahoo, fund prices and costs from AMFI, lists and deals from NSE, news from Google News and Bing News. They are free and may change or stop.
