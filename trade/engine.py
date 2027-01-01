@@ -249,6 +249,12 @@ def days_to_results(symbol, dates):
     return (data.date.fromisoformat(when) - data.now().date()).days if when else None
 
 
+def articles(found):
+    """The dated texts that an AI may use, and nothing else."""
+    return [{"date": n["time"][:10], "source": n["source"], "title": n["title"], "text": n.get("text", "")[:400], "link": n["link"]}
+            for n in found["items"]]
+
+
 def study(m, symbol, settings, filed, dates, with_ai=True):
     """News, results and AI views on one share, put together as one decision."""
     f, etf = facts(m, symbol), is_etf(symbol)
@@ -265,14 +271,13 @@ def study(m, symbol, settings, filed, dates, with_ai=True):
     if with_ai and ai.active():
         brief = {k: f[k] for k in ("name", "sector", "day", "price", "ma50", "ma200", "rsi", "adx", "rs", "usual_move", "near_high",
                                    "gain_month", "gain_quarter", "gain_year", "pressure_name", "season", "results", "results_in", "results_due")}
-        brief["news"] = [{"when": n["time"][:10], "title": n["title"], "source": n["source"]} for n in f["news"]["items"]]
         brief["notes"] = ("rs = stronger than this percent of 200 shares. season = usual extra percent for the sector in the coming month. "
                           "results_in = days until the next results, if announced. results_due = last day by law for them. "
-                          "Results come every quarter, so a date more than a week away is no reason to wait.")
+                          "Results come every quarter.")
         if etf:
             brief = {k: v for k, v in brief.items() if "results" not in k} | {
                 "type": "etf", "follows": f["sector"], "price_above_worth_percent": etfs.premiums(m).get(symbol)}
-        views, problems = ai.everyone(brief)
+        views, problems = ai.everyone(brief, articles(f["news"]))
     f.update(views=views, ai_problems=problems, ai=ai.together(views))
     return f
 
@@ -296,9 +301,15 @@ def sized(capital, price, stop, part, most_in_one):
 
 def doubt(f):
     """News and AI can only make a trade smaller. Returns the reason to take half, or an empty text."""
+    if f["ai"] == "caution":
+        return f"Half the size: {ai.worst(f['views'], 'caution')}"
+    if f["news"]["grave"]:  # an AI read it and found no danger for the company itself; stay careful all the same
+        return f"Half the size: look at this headline: {f['news']['grave'][0]}"
+    if f["news"]["missing"] or f["ai_problems"] and not f["views"]:
+        return "Half the size: the news could not be checked today."
     sure = [v["confidence"] for v in f["views"]]
     if sure and min(sure) < 50:
-        return f"Half the size: the AI is only {min(sure)}% sure."
+        return f"Half the size: the AI is only {min(sure)}% sure that it read the news rightly."
     if f["news"]["score"] < -15 or any(v["news"] < -15 for v in f["views"]):
         return "Half the size: the news is rather bad."
     return ""
@@ -326,16 +337,14 @@ def trade_ideas(m, settings, held, filed, dates, most=8, say=lambda n, total: No
         part = round(risk_now(m, settings) * (0.5 if half else 1), 4)
         n, loss, cost = sized(capital, up_to, stop, part, limit["most_in_one"])
         reason, state = "", "buy"
-        if f["news"]["grave"]:
+        if f["news"]["grave"] and not f["views"]:
             state, reason = "no", f"Serious news: {f['news']['grave'][0]}"
         elif f["ai"] == "reject":
-            state, reason = "no", next((f"{v['ai']}: {(v['risks'] or v['reasons'] or ['rejected'])[0]}" for v in f["views"] if v["decision"] == "reject"), "")
+            state, reason = "no", f"Serious news: {ai.worst(f['views'], 'serious')}"
         elif not allowed:
             state, reason = "wait", "The market is dangerous now. The rules make no new trades."
         elif f["results_in"] is not None and 0 <= f["results_in"] <= 5:
             state, reason = "wait", f"Results come in {f['results_in']} days. Prices can jump either way."
-        elif f["ai"] == "wait":
-            state, reason = "wait", next((f"{v['ai']}: {(v['risks'] or v['reasons'] or ['not clear yet'])[0]}" for v in f["views"] if v["decision"] == "wait"), "")
         elif symbol in held:
             state, reason = "wait", "Already in the practice trades."
         elif sectors.count(f["sector"]) >= limit["most_in_sector"]:
@@ -501,12 +510,11 @@ def study_fund(code):
     views, problems = [], []
     if ai.active():
         brief = {k: f[k] for k in ("name", "house", "kind", "peers", "year1", "year3", "year5", "steady", "fall", "wild", "score", "verdict", "cost")}
-        brief.update(type="fund", past_of_this_kind=funds.one(table, code)["past"], news=[
-            {"when": n["time"][:10], "title": n["title"], "source": n["source"]} for n in f["news"]["items"]],
+        brief.update(type="fund", past_of_this_kind=funds.one(table, code)["past"],
             notes="year1, year3, year5 = gain in percent a year. steady = percent of 12-month periods in which it beat the middle fund of "
                   "its kind. fall = deepest fall in three years. score = place among funds of its kind, 100 is best. cost = percent a year.")
-        views, problems = ai.everyone(brief)
-    return {**f, "views": views, "ai": ai.together(views), "ai_problems": problems, "time": data.now().isoformat(timespec="minutes")}
+        views, problems = ai.everyone(brief, articles(f["news"]))
+    return {**f, "views": views, "ai": ai.together(views, "opinion"), "ai_problems": problems, "time": data.now().isoformat(timespec="minutes")}
 
 
 def practice_alert(kind, row):
@@ -605,6 +613,9 @@ def remember(symbol, q):
         store.put("quotes", known)
 
 
+READ = set()  # headlines that an AI has checked already
+
+
 def watch_news():
     """Serious news about shares that the user or the practice book holds."""
     today = data.now().date().isoformat()
@@ -615,7 +626,15 @@ def watch_news():
     for symbol in {**book.mine()["held"], **book.practice()["held"]}:
         if is_etf(symbol):
             continue  # news about a whole market names many companies
-        for title in news.about(symbol, name_of(symbol), filed, days=1)["grave"][:1]:
+        found = news.about(symbol, name_of(symbol), filed, days=1)
+        for title in found["grave"][:1]:
+            if (symbol, title) in READ:
+                continue
+            READ.add((symbol, title))
+            views, _ = ai.everyone({"name": name_of(symbol)}, articles(found)) if ai.active() else ([], [])
+            if ai.together(views) == "approve":
+                continue  # the word was there, but not about a danger for this company
+            title = ai.worst(views, "serious") or ai.worst(views, "caution") or title
             alerts.send("news", f"Serious news about {symbol}", f"{title}\nRead it, and think about selling.", symbol, f"g{symbol}{today}")
 
 

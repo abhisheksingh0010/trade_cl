@@ -4,6 +4,7 @@
 - The app never places orders. Do not add a broker's order address.
 - `rules.RISK` holds the limits. No AI answer, setting or fresh analysis may loosen them.
 - The rules pick trades. News and AI may only stop a trade or make it smaller.
+- An AI reads only the dated articles that `news.py` gives it. `ai.checked_events` drops what no article proves, and the code decides from the risk flags, never from the AI's opinion.
 - Price faults are repaired in `data.mend` only if they are proven. Real crashes stay in the tests.
 - No rule may use a later day. `Panel.upto`, `funds.Table.upto` and their tests check this.
 - Fund tests must include closed funds. AMFI's site is free: load little and keep it.

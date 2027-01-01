@@ -153,11 +153,12 @@ class Practice(Case):
 
 class Ai(Case):
     def test_bad_answers_count_as_wait(self):
-        for answer, decision in (('{"decision":"BUY EVERYTHING"}', "wait"), ('Sure!\n{"decision":"reject","risks":["x"]} bye', "reject"),
-                                 ('{"decision":"approve","confidence":900}', "approve")):
+        form = '{"events": [], "sentiment_score": 50, "confidence": %s, "opinion": "%s"}'
+        for answer, opinion in ((form % (50, "BUY EVERYTHING"), "wait"), ("Sure!\n" + form % (50, "reject") + " bye", "reject"),
+                                (form % (900, "approve"), "approve")):
             with mock.patch.object(ai, "ask", return_value=answer):
                 view = ai.judge("claude", {})
-                self.assertEqual(view["decision"], decision)
+                self.assertEqual((view["opinion"], view["decision"], view["news"]), (opinion, "approve", 0))
                 self.assertLessEqual(view["confidence"], 100)
         with mock.patch.object(ai, "ask", return_value="no json"), self.assertRaises(ai.AiProblem):
             ai.judge("claude", {})
@@ -168,7 +169,8 @@ class Ai(Case):
 
     def ideas(self, view):
         def study(m, symbol, settings, filed, dates, with_ai=True):
-            return {**engine.facts(m, symbol), "news": {"items": [], "grave": [], "score": 0, "count": 0}, "results_in": None,
+            return {**engine.facts(m, symbol), "news": {"items": [], "grave": [], "score": 0, "count": 0, "missing": False}, "results_in": None,
+                    "ai_problems": [],
                     "views": [view] if view else [], "ai": ai.together([view] if view else [])}
         with mock.patch.object(engine, "study", study), mock.patch.object(engine, "name_of", lambda s: s), \
                 mock.patch.object(rules, "mood", lambda *a: 1.0):
@@ -178,7 +180,7 @@ class Ai(Case):
     def test_ai_can_stop_a_trade_but_never_add_risk(self):
         plain = self.ideas(None)
         self.assertTrue(plain)
-        greedy = {"ai": "X", "decision": "approve", "confidence": 100, "news": 100, "risks": [], "reasons": [], "n": 9999, "stop": 1,
+        greedy = {"ai": "X", "decision": "approve", "confidence": 100, "news": 100, "risks": [], "reasons": [], "events": [], "n": 9999, "stop": 1,
                   "risk_percent": 50}
         for a, b in zip(plain, self.ideas(greedy)):
             self.assertEqual([a[k] for k in ("n", "stop", "target", "risk_percent", "state")],
