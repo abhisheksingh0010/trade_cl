@@ -95,8 +95,8 @@ def yahoo_name(symbol):
     return symbol if symbol in INDEXES else f"{symbol}.NS"
 
 
-def chart(symbol, span="10y", step="1d"):
-    url = f"{YAHOO}/v8/finance/chart/{urllib.parse.quote(yahoo_name(symbol))}?range={span}&interval={step}"
+def chart(symbol, span="10y", step="1d", more=""):
+    url = f"{YAHOO}/v8/finance/chart/{urllib.parse.quote(yahoo_name(symbol))}?range={span}&interval={step}{more}"
     try:
         return json.loads(fetch(url))["chart"]["result"][0]
     except (KeyError, TypeError, IndexError, ValueError):
@@ -180,6 +180,7 @@ class Panel:
         self.open, self.high, self.low, self.close, self.volume = (fields[f] for f in FIELDS)
         self.world = world or {}
         self.place = {s: i for i, s in enumerate(self.symbols)}
+        self.repairs = []  # what was wrong in the free prices and is put right: [symbol, day, kind, ratio]
 
     def upto(self, end):
         """The same table as it was known after an earlier day. Used to check that no rule looks ahead."""
@@ -193,19 +194,34 @@ def saved(symbol):
         return {k: file[k] for k in file.files}
 
 
-def mend(fields, index):
-    """A split or a demerger that the source did not adjust looks like a crash overnight. Bring the older prices in line.
+JUMP = 0.25  # a move of this size in one day is looked at
 
-    A real crash of this size on a calm day happens during trading, not between two days.
+
+def mend(fields, index):
+    """Put faults of the free prices right. Returns them as [day row, share column, kind, ratio].
+
+    One wrong day: the price leaves and is back the next day. That day is taken out.
+    A gap between two days: a split or a demerger that the source did not adjust. The older prices are brought in line.
+    A real crash of this size on a calm day happens during trading, not between two days, so it stays.
     """
-    opened, close = fields["open"], fields["close"]
+    opened, close, found = fields["open"], fields["close"], []
     with np.errstate(all="ignore"):
+        out, back, calm = close[1:-1] / close[:-2], close[1:-1] / close[2:], index[2:] / index[:-2]
+        same = (abs(close[2:] / close[:-2] - 1) < 0.08) & (abs(calm - 1) < 0.05)[:, None]
+        wrong = same & ((out > 1 + JUMP) & (back > 1 + JUMP) | (out < 1 - JUMP) & (back < 1 - JUMP))
+        for t, i in zip(*np.nonzero(wrong)):
+            found.append((int(t) + 1, int(i), "wrong day", float(out[t, i])))
+        for t, i, *_ in found:
+            for table in fields.values():
+                table[t, i] = np.nan
         night, day = opened[1:] / close[:-1], close[1:] / close[:-1]
         calm = (index[1:] / index[:-1] > 0.95)[:, None]
-        for t, i in zip(*np.nonzero(((night < 0.72) & (day < 0.75) | (night > 1.9) & (day > 1.8)) & calm)):
+        for t, i in zip(*np.nonzero(((night < 0.75) & (day < 0.78) | (night > 1.3) & (day > 1.25)) & calm)):
             for f in ("open", "high", "low", "close"):
                 fields[f][:t + 1, i] *= night[t, i]
             fields["volume"][:t + 1, i] /= night[t, i]
+            found.append((int(t) + 1, int(i), "gap", float(night[t, i])))
+    return found
 
 
 def load_panel(shares, whole_days=True):
@@ -224,7 +240,7 @@ def load_panel(shares, whole_days=True):
         _, a, b = np.intersect1d(days, one["day"], return_indices=True)
         for f in FIELDS:
             fields[f][a, column] = one[f][b]
-    mend(fields, index["close"][:len(days)])
+    repairs = mend(fields, index["close"][:len(days)])
     world = {}
     for name in INDEXES:
         if price_file(name).exists():
@@ -233,7 +249,44 @@ def load_panel(shares, whole_days=True):
             if name in ("^GSPC", "BZ=F", "INR=X"):  # these close after India does
                 at = np.searchsorted(one["day"], days, side="left") - 1
             world[name] = np.where(at >= 0, one["close"][np.maximum(at, 0)], np.nan)
-    return Panel(days, names, fields, [shares[s]["sector"] for s in names], index["close"][:len(days)], world)
+    panel = Panel(days, names, fields, [shares[s]["sector"] for s in names], index["close"][:len(days)], world)
+    panel.repairs = [[names[i], day_text(days[t]), kind, round(ratio, 3)] for t, i, kind, ratio in repairs]
+    return panel
+
+
+def splits(symbols):
+    """Splits and bonus shares that are known for these shares: {symbol: [[day, factor for the older prices], ...]}."""
+    path = HOME / "splits.json"
+    known = json.loads(path.read_text()) if path.exists() else {}
+    fresh = lambda s: s in known and time.time() - known[s]["at"] < 30 * 86400
+
+    def one(symbol):
+        try:
+            events = chart(symbol, "10y", "3mo", "&events=split").get("events", {}).get("splits", {}).values()
+            known[symbol] = {"at": time.time(), "rows": [[day_text(e["date"] // 86400), e["denominator"] / e["numerator"]] for e in events]}
+        except (DataProblem, KeyError, TypeError, ZeroDivisionError):
+            pass
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(one, [s for s in symbols if not fresh(s)]))
+    write(path, json.dumps(known).encode())
+    return {s: known[s]["rows"] for s in symbols if s in known}
+
+
+def price_check(panel):
+    """All jumps of a quarter or more in a day: what was repaired and why, and what nobody has explained."""
+    with np.errstate(all="ignore"):
+        move = panel.close[1:] / panel.close[:-1] - 1
+    left = [[panel.symbols[i], day_text(panel.days[t + 1]), "jump", round(float(move[t, i]) + 1, 3)]
+            for t, i in zip(*np.nonzero(abs(move) > JUMP))]
+    gaps = sorted({r[0] for r in panel.repairs if r[2] == "gap"})
+    known, out = splits(gaps) if gaps else {}, []
+    for symbol, day, kind, ratio in panel.repairs:
+        # The source often has the right split on a wrong day, so a year of difference is allowed.
+        sure = kind == "gap" and any(min(abs(ratio / f - 1), abs(ratio * f - 1)) < 0.15 and abs((date.fromisoformat(d) - date.fromisoformat(day)).days) < 366
+                                     for d, f in known.get(symbol, []))
+        out.append([symbol, day, "split" if sure else kind, ratio])
+    return {"repaired": sorted(out, key=lambda r: r[1], reverse=True), "open": sorted(left, key=lambda r: r[1], reverse=True)}
 
 
 def quote(symbol):
@@ -398,6 +451,23 @@ def company_results(symbol, oldest_days=7):
     found = results_in_short(table)
     write(path, json.dumps(found).encode())
     return found
+
+
+def all_results(symbols):
+    """Results of all these companies. They are kept for a week, so this is quick on most days."""
+    def one(symbol):
+        try:
+            company_results(symbol)
+        except DataProblem:
+            pass
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(one, symbols))
+
+
+def saved_results(symbol):
+    path = HOME / "results" / f"{price_file(symbol).stem}.json"
+    return json.loads(path.read_text()) if path.exists() else None
 
 
 def results_due(last_quarter, today=None):

@@ -45,6 +45,7 @@ class Measures:
     def __init__(self, panel):
         self.panel = panel
         self.least_turnover = 5  # crore rupees a day
+        self.basics = np.full(len(panel.symbols), np.nan)  # health of each company today, 0 to 100
         with warnings.catch_warnings(), np.errstate(all="ignore"):
             warnings.simplefilter("ignore", RuntimeWarning)
             self.work(panel)
@@ -67,9 +68,13 @@ class Measures:
         self.rs = ind.rank(0.4 * known[0] + 0.3 * known[1] + 0.3 * known[2])
         self.high_year = ind.highest(close, 252)
         self.near = 100 * close / self.high_year
+        self.deepest = -ind.highest(-100 * close / ind.highest(close, 126), 126) - 100  # worst fall from a high, lately, in percent
         # Money flow: volume on rising days against falling days, and today's volume against the usual.
         change = close / ind.shift(close) - 1
         self.change = change
+        # A jump of a quarter that no split explains: no new trade until it is three months old.
+        jump = np.nan_to_num(abs(change)) > 0.25
+        self.clean = ind.highest(jump.astype(float), 63) < 1
         usual = ind.mean(volume, 50)
         self.volume_ratio = volume / ind.shift(usual)
         side = np.sign(change) * volume
@@ -84,6 +89,8 @@ class Measures:
         self.index_ma200, self.index_ma50 = ind.mean(index, 200)[:, 0], ind.mean(index, 50)[:, 0]
         vix = panel.world.get("^INDIAVIX")
         self.vix = vix if vix is not None else np.full(len(index), np.nan)
+        usual_fear = ind.shift(ind.mean(self.vix[:, None], 63))[:, 0]
+        self.spike = (self.vix > 1.4 * usual_fear) & (self.vix > 18)
 
 
 def mood(m, settings, t=None):
@@ -92,7 +99,7 @@ def mood(m, settings, t=None):
         rising = m.panel.index > m.index_ma200
         broad = m.breadth >= settings["breadth"]
         allowed = np.where(rising & broad, 1.0, np.where(rising | broad, 0.5, 0.0))
-        allowed = np.where(np.nan_to_num(m.vix) > 28, np.minimum(allowed, 0.5), allowed)  # fear is high
+        allowed = np.where((np.nan_to_num(m.vix) > 28) | m.spike, np.minimum(allowed, 0.5), allowed)  # fear is high or jumps up
     return allowed if t is None else float(allowed[t])
 
 
@@ -102,7 +109,7 @@ def signals(m, settings):
     with np.errstate(all="ignore"):
         fit = (m.traded & (m.close > m.ma50) & (m.ma50 > m.ma200) & (m.rs >= s["rs_min"]) & (m.adx >= s["adx_min"])
                & (m.up > m.down) & (m.rsi >= s["rsi_min"]) & (m.rsi <= s["rsi_max"]) & (m.near >= s["near_high"])
-               & (m.move <= s["max_vol"]) & (m.turnover >= m.least_turnover) & (abs(m.change) < 0.12))
+               & (m.move <= s["max_vol"]) & (m.turnover >= m.least_turnover) & (abs(m.change) < 0.12) & m.clean)
         weight = 2 + s["w_flow"] + s["w_calm"] + s["w_season"]
         score = (2 * m.rs + s["w_flow"] * np.nan_to_num(m.flow_rank) + s["w_calm"] * np.nan_to_num(m.calm_rank)
                  + s["w_season"] * np.nan_to_num(m.season_rank)) / weight
@@ -145,17 +152,41 @@ def weekly(day):
 
 # ---- the report of good and bad shares ---------------------------------------------------------------------------
 
+# The four parts of the score, and how much each counts.
+WEIGHTS = {"trend": 0.30, "risk": 0.30, "volume": 0.20, "basics": 0.20}
+
+
 def report(m, t=-1):
-    """A score from 0 to 100 for each share, in parts that a person can follow."""
+    """A score from 0 to 100 for each share, in four parts. A part that is not known (NaN) does not count."""
     clip = lambda x: np.clip(np.nan_to_num(x, nan=50.0), 0, 100)
     with np.errstate(all="ignore"):
-        trend = (40.0 * (m.close[t] > m.ma200[t]) + 30.0 * (m.close[t] > m.ma50[t]) + 30.0 * (m.ma50[t] > m.ma200[t]))
+        order = (40.0 * (m.close[t] > m.ma200[t]) + 30.0 * (m.close[t] > m.ma50[t]) + 30.0 * (m.ma50[t] > m.ma200[t]))
         push = np.where(m.up[t] > m.down[t], 50 + m.adx[t], 50 - m.adx[t])
         speed = 100 - 2.2 * abs(m.rsi[t] - 62)
-    parts = {"strength": clip(m.rs[t]), "trend": clip(0.7 * trend + 0.3 * clip(push)), "momentum": clip(speed),
-             "buying": clip(m.flow_rank[t]), "calm": clip(m.calm_rank[t]), "season": clip(m.season_rank[t])}
-    weights = {"strength": 0.30, "trend": 0.28, "momentum": 0.10, "buying": 0.14, "calm": 0.12, "season": 0.06}
-    return sum(w * parts[k] for k, w in weights.items()), parts
+        small_falls = ind.rank(m.deepest[t][None, :])[0]
+    now = t in (-1, len(m.close) - 1)  # only the results of today are known, so they never enter a look at the past
+    parts = {"trend": 0.5 * clip(m.rs[t]) + 0.25 * order + 0.1 * clip(push) + 0.15 * clip(speed),
+             "risk": 0.5 * clip(m.calm_rank[t]) + 0.5 * clip(small_falls), "volume": clip(m.flow_rank[t]),
+             "basics": m.basics if now else np.full(len(m.basics), np.nan)}
+    total = sum(w * np.nan_to_num(parts[k]) for k, w in WEIGHTS.items())
+    return total / sum(w * ~np.isnan(parts[k]) for k, w in WEIGHTS.items()), parts
+
+
+def health(r, lender):
+    """A company's results as 0 to 100, or NaN if too little is known. Debt and cash say nothing about a bank."""
+    if not r:
+        return np.nan
+    clip, rows = lambda x: min(max(x, 0), 100), []
+    add = lambda value, weight, points: rows.append((weight, clip(points(value)))) if value is not None else None
+    add(r["return_on_equity"], 30, lambda v: 4 * v)
+    add(r["year_profit_growth"], 15, lambda v: 40 + 1.5 * v)
+    add(r["quarter_profit_growth"], 10, lambda v: 40 + 1.5 * v)
+    add(r["year_sales_growth"], 15, lambda v: 30 + 2.5 * v)
+    if not lender:
+        add(r["debt_to_equity"], 15, lambda v: 100 - 45 * v)
+        add(r["cash_backs_profit"], 15, lambda v: 90 if v else 20)
+    weight = sum(w for w, _ in rows)
+    return sum(w * p for w, p in rows) / weight if weight >= 45 else np.nan
 
 
 def verdict(score, below_average):

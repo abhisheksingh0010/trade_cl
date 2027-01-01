@@ -7,12 +7,13 @@ YEAR = 248
 
 
 def charges(value, side):
-    """Costs of a delivery trade in rupees: tax, exchange fees, stamp duty, and DP charge on a sale."""
-    cost = value * (0.001 + 0.0000307 * 1.18)
+    """Costs of a delivery trade in rupees: brokerage, tax (STT), exchange and SEBI fees, GST, stamp duty, and DP charge on a sale."""
+    brokerage = min(20, max(5, value * 0.001))  # as the usual low-cost brokers take it; some take nothing
+    cost = value * 0.001 + 1.18 * (brokerage + value * (0.0000307 + 0.000001))
     return cost + (value * 0.00015 if side == "buy" else 15.93)
 
 
-SLIP = 0.001  # a buy costs a little more, and a sale brings a little less, than the price on the screen
+SLIP = 0.0015  # a buy costs a little more, and a sale brings a little less, than the price on the screen
 
 
 def run(m, settings, start=252, end=None, risk=None, capital=1_000_000.0, keep_trades=True):

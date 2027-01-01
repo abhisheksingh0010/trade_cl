@@ -64,7 +64,11 @@ def measures(fresh=False):
              data.now().date(), data.now().hour >= 16)
     if fresh or MEMORY.get("stamp") != stamp:
         m = rules.Measures(data.load_panel(main))
-        MEMORY.update(stamp=stamp, m=m, wide=rules.Measures(data.load_panel({**main, **extra})) if extra else m)
+        wide = rules.Measures(data.load_panel({**main, **extra})) if extra else m
+        for table in (m, wide):
+            table.basics = np.array([rules.health(data.saved_results(s), sector == "Financial Services")
+                                     for s, sector in zip(table.panel.symbols, table.panel.sectors)], dtype=float)
+        MEMORY.update(stamp=stamp, m=m, wide=wide)
     return MEMORY["m"], MEMORY["wide"]
 
 
@@ -128,9 +132,9 @@ def facts(m, symbol, t=-1):
             "ma20": get(m.ma20, 2), "ma50": get(m.ma50, 2), "ma200": get(m.ma200, 2), "rsi": get(m.rsi), "adx": get(m.adx),
             "trend_up": get(m.up), "trend_down": get(m.down), "rs": get(m.rs, 0), "atr": get(m.atr, 2),
             "usual_move": get(m.move, 2), "year_high": get(m.high_year, 2), "near_high": get(m.near), "volume": get(m.volume_ratio, 2),
-            "flow": get(m.flow * 100, 0), "season": get(m.season * 100, 2), "turnover": get(m.turnover, 0),
+            "flow": get(m.flow * 100, 0), "season": get(m.season * 100, 2), "deepest": get(m.deepest), "clean": bool(m.clean[t, i]), "turnover": get(m.turnover, 0),
             "gain_month": gain(21), "gain_quarter": gain(63), "gain_year": gain(248),
-            "score": round(float(score[i])), "parts": {k: round(float(v[i])) for k, v in parts.items()},
+            "score": round(float(score[i])), "parts": {k: None if np.isnan(v[i]) else round(float(v[i])) for k, v in parts.items()},
             "verdict": rules.verdict(float(score[i]), not above), "above": above, "pressure": kind,
             "pressure_name": outlook.name_of(kind, float(m.near[t, i]) if m.near[t, i] == m.near[t, i] else 0, above)}
 
@@ -146,7 +150,8 @@ def checks(m, symbol, settings, t=-1):
         (s["rsi_min"] <= at(m.rsi) <= s["rsi_max"], f"RSI: {at(m.rsi):.0f} (needs {s['rsi_min']} to {s['rsi_max']})"),
         (at(m.near) >= s["near_high"], f"Near its high: {at(m.near):.0f}% (needs {s['near_high']}%)"),
         (at(m.move) <= s["max_vol"], f"Calm enough: moves {at(m.move):.1f}% a day (at most {s['max_vol']}%)"),
-        (at(m.turnover) >= m.least_turnover, "Traded enough to buy and sell easily"))]
+        (at(m.turnover) >= m.least_turnover, "Traded enough to buy and sell easily"),
+        (bool(m.clean[t, i]), "Clean prices: no unexplained jump of 25% or more in the last three months"))]
 
 
 def mood(m, settings):
@@ -164,7 +169,13 @@ def mood(m, settings):
         line = m.panel.world.get(code)
         if line is not None and not np.isnan(line[-21]):
             world.append({"name": name, "value": round(float(line[-1]), 2), "month": round(float(line[-1] / line[-21] - 1) * 100, 1)})
-    return {"allowed": allowed, "word": {1.0: "Good", 0.5: "Careful", 0.0: "Dangerous"}[allowed],
+    with_trend, broad = bool(index[-1] > m.index_ma200[-1]), m.breadth[-1] >= settings["breadth"]
+    why = [words for bad, words in (
+        (not with_trend, "The Nifty 50 is below its 200-day average."),
+        (not broad, f"Only {m.breadth[-1]:.0f}% of shares are above their 200-day average."),
+        (bool(m.spike[-1]), f"Fear has jumped: the India VIX is at {m.vix[-1]:.0f}, far above its usual level."),
+        (m.vix[-1] > 28 and not m.spike[-1], f"Fear is high: the India VIX is at {m.vix[-1]:.0f}.")) if bad]
+    return {"why": why, "allowed": allowed, "word": {1.0: "Good", 0.5: "Careful", 0.0: "Dangerous"}[allowed],
             "nifty": round(float(index[-1]), 1), "above": bool(index[-1] > m.index_ma200[-1]), "breadth": round(float(m.breadth[-1])),
             "vix": None if np.isnan(m.vix[-1]) else round(float(m.vix[-1]), 1), "world": world,
             "sectors": sorted(sectors.items(), key=lambda x: -x[1]), "day": data.day_text(m.panel.days[-1])}
@@ -174,7 +185,7 @@ def mood(m, settings):
 
 def proof(m, settings):
     """The rules on old prices, next to doing nothing clever. Kept until the rules or the day change."""
-    key = [sorted(settings.items()), limits(), data.day_text(m.panel.days[-1])]
+    key = [sorted(settings.items()), limits(), [backtest.SLIP, backtest.charges(10000, "buy")], len(m.panel.repairs), data.day_text(m.panel.days[-1])]
     known = store.get("proof")
     if known and known["key"] == store.json.loads(store.json.dumps(key)):
         return known
@@ -228,6 +239,8 @@ def load(all_steps=True, part=40):
             work()
         except (data.DataProblem, ValueError, KeyError):
             missing.append(f"Could not load {words}.")
+    tell("Loading the results of the companies", part * .97)
+    data.all_results([*main, *extra])
     return missing
 
 
@@ -272,12 +285,36 @@ def outlook_of(m, horizon):
     return m.ranges[horizon]
 
 
+def sized(capital, price, stop, part, most_in_one):
+    """(shares, loss at the stop-loss, money needed), if the highest allowed price is paid and with all costs."""
+    n = rules.shares_to_buy(capital, capital, price, stop, part, most_in_one)
+    loss = lambda n: n * (price - stop) + backtest.charges(n * price, "buy") + backtest.charges(n * stop, "sell") if n else 0.0
+    while n and loss(n) > capital * part / 100:
+        n -= 1
+    return n, round(loss(n), 2), round(n * price, 2)
+
+
+def doubt(f):
+    """News and AI can only make a trade smaller. Returns the reason to take half, or an empty text."""
+    sure = [v["confidence"] for v in f["views"]]
+    if sure and min(sure) < 50:
+        return f"Half the size: the AI is only {min(sure)}% sure."
+    if f["news"]["score"] < -15 or any(v["news"] < -15 for v in f["views"]):
+        return "Half the size: the news is rather bad."
+    return ""
+
+
+def risk_now(m, settings):
+    """The part of the money, in percent, that one new trade may lose today."""
+    slower = rules.brake_of([c[1] for c in book.practice()["curve"]])  # trade smaller after losses
+    return limits()["risk_percent"] * (rules.mood(m, settings, -1) or 0.5) * slower
+
+
 def trade_ideas(m, settings, held, filed, dates, most=8, say=lambda n, total: None):
     """The best trades for the next morning, and those that were turned down with the reason."""
     fit, score = rules.signals(m, settings)
     allowed, limit, wanted = rules.mood(m, settings, -1), limits(), store.settings()
     capital, out = float(wanted["capital"]), []
-    slower = rules.brake_of([c[1] for c in book.practice()["curve"]])  # trade smaller after losses
     order = [i for i in np.argsort(-np.where(fit[-1], score[-1], -1), kind="stable") if fit[-1, i]]
     sectors = [m.panel.sectors[m.panel.place[s]] for s in held if s in m.panel.place]
     for count, i in enumerate(order[:most]):
@@ -285,8 +322,9 @@ def trade_ideas(m, settings, held, filed, dates, most=8, say=lambda n, total: No
         say(count, min(len(order), most))
         f = study(m, symbol, settings, filed, dates)
         stop, target = rules.plan(f["price"], float(m.atr[-1, i]), settings)
-        part = round(limit["risk_percent"] * (allowed or 0.5) * slower, 4)
-        n = rules.shares_to_buy(capital, capital, f["price"], stop, part, limit["most_in_one"])
+        half, up_to = doubt(f), f["price"] * (1 + limit["gap_percent"] / 100)
+        part = round(risk_now(m, settings) * (0.5 if half else 1), 4)
+        n, loss, cost = sized(capital, up_to, stop, part, limit["most_in_one"])
         reason, state = "", "buy"
         if f["news"]["grave"]:
             state, reason = "no", f"Serious news: {f['news']['grave'][0]}"
@@ -309,8 +347,8 @@ def trade_ideas(m, settings, held, filed, dates, most=8, say=lambda n, total: No
         if state == "buy":
             sectors.append(f["sector"])
         out.append({**f, "state": state, "reason": reason, "stop": round(stop, 2), "target": round(target, 2), "n": n,
-                    "risk_percent": part, "buy_up_to": round(f["price"] * (1 + limit["gap_percent"] / 100), 2),
-                    "loss_at_stop": round(n * (f["price"] - stop), 2), "cost": round(n * f["price"], 2),
+                    "risk_percent": part, "buy_up_to": round(up_to, 2), "half": half,
+                    "loss_at_stop": loss, "cost": cost,
                     "checks": checks(m, symbol, settings), "rank": round(float(score[-1, i]))})
     return out
 
@@ -386,7 +424,7 @@ def analyse(reload=True, start_part=0, end_part=100):
     say("Writing the report", 96)
     everyone = sorted((facts(m, s) for s in m.panel.symbols if not np.isnan(m.ma200[-1, m.panel.place[s]])), key=lambda f: -f["score"])
     report = {"time": data.now().isoformat(timespec="minutes"), "day": data.day_text(m.panel.days[-1]), "mood": mood(m, settings),
-              "market_news": market, "ideas": ideas, "shares": everyone, "rushing": rushing(m), "after": outlook.after_rushes(m),
+              "market_news": market, "ideas": ideas, "price_check": data.price_check(m.panel), "shares": everyone, "rushing": rushing(m), "after": outlook.after_rushes(m),
               "range_exam": ranges, "missing": missing, "ai": [ai.CHOICES[k][0] for k in ai.active()]}
     old = store.get("report")
     with store.LOCK:
@@ -422,7 +460,7 @@ def analyse_etfs(refresh=True):
                      "others": sum(v["sector"].upper() == f["sector"].upper() for v in known.values()) - 1,
                      "range": outlook_of(m, 20).of(f["price"], f["usual_move"], f["pressure"], f["above"])})
     store.put("etf_report", {"day": data.day_text(m.panel.days[-1]), "time": data.now().isoformat(timespec="minutes"),
-                             "rows": sorted(rows, key=lambda r: -r["score"]), "exam": outlook.exam(m, 20),
+                             "rows": sorted(rows, key=lambda r: -r["score"]), "exam": outlook.exam(m, 20), "price_check": data.price_check(m.panel),
                              "proof": etfs.proof(m, settings, limits(), float(store.settings()["capital"]))})
 
 
@@ -522,8 +560,14 @@ def watch():
             if q["day"] != today:
                 continue  # a holiday
             since = h.get("at") if h["day"] == today else None  # only prices after the user's own purchase count
-            low = min([b["low"] for b in q["bars"] if not since or b["time"] > since] + [q["price"]])
-            high = max([b["high"] for b in q["bars"] if not since or b["time"] > since] + [q["price"]])
+            last = (h.get("mark") or [0, 0])[1]
+            if last and not 1 - data.JUMP < q["price"] / last < 1 + data.JUMP:
+                alerts.send("odd", f"{source}{symbol}: look at the price now", f"The free price jumped from {money(last)} to {money(q['price'])}. That is a split, a "
+                            "fault, or real trouble. Check it with your broker. If the fall is real, sell.", symbol, f"o{source[:1]}{symbol}{today}")
+                continue
+            bars = [b for b in q["bars"] if (not since or b["time"] > since) and b["low"] > q["price"] * (1 - data.JUMP)
+                    and b["high"] < q["price"] * (1 + data.JUMP)]  # a single wrong price must not ring the alarm
+            low, high = min([b["low"] for b in bars] + [q["price"]]), max([b["high"] for b in bars] + [q["price"]])
             live(symbol, h, q["price"], low, high, source, today)
             remember(symbol, q)
     for i in (report or {}).get("ideas", []):

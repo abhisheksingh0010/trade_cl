@@ -4,16 +4,41 @@
 
 After 16:15 on a trading day, while the app runs (or when you press Analyse again):
 
-1. **Load** prices of the Nifty 200, the indexes, oil and the rupee, how many shares were taken home (delivery), big deals, and dates of results.
+1. **Load and check** prices of the Nifty 200, the indexes, oil and the rupee, how many shares were taken home (delivery), big deals, and results of the companies. See "Faults in the prices" below.
 2. **Move the practice money on**: sell what hit its stop-loss, buy yesterday's ideas at the open, raise the stops.
-3. **Judge the market.** Full risk if the Nifty 50 is above its 200-day average and enough shares are in a rising trend. Half the risk if only one holds, or if the India VIX is above 28. No new trades if neither holds.
-4. **Find trades.** A share must pass every rule: price above the 50-day average and that above the 200-day average, strong RS, a real trend by ADX, RSI neither cold nor overheated, near its one-year high, calm enough, and easy to trade. The best come first, by strength, buying pressure, calmness and the time of year.
-5. **Check each one** for serious news, for results within five days, and with every AI that is switched on. One "no" is enough.
-6. **Size it.** The loss at the stop-loss is the chosen part of your money (0.5% at first, at most 1%). Never more than 10% of the money in one share, 3 shares of one sector, or 15 trades. After a fall of 8% the trades get half as big, after 15% a quarter.
+3. **Judge the market.** Full risk if the Nifty 50 is above its 200-day average and enough shares are in a rising trend. Half the risk if only one holds, or if the India VIX is above 28, or above 18 and 40% higher than its average of three months. A banner then says so, and why. No new trades if neither holds.
+4. **Find trades.** A share must pass every rule: price above the 50-day average and that above the 200-day average, strong RS, a real trend by ADX, RSI neither cold nor overheated, near its one-year high, calm enough, and easy to trade, without an unexplained jump in the last three months. The best come first, by strength, buying pressure, calmness and the time of year.
+5. **Check each one** for serious news, for results within five days, and with every AI that is switched on. One "no" is enough. If the AI is less than 50% sure, or the news is rather bad, the trade gets half as big. News and AI never choose a share and never make a trade bigger.
+6. **Size it.** Each idea has an entry, a stop-loss from the usual daily move (ATR), and a number of shares. The loss at the stop-loss, with all costs and at the highest price you may pay, is at most the chosen part of your money (0.5% at first, at most 1%). Never more than 10% of the money in one share, 3 shares of one sector, or 15 trades. After a fall of 8% the trades get half as big, after 15% a quarter.
 
 ## Limits that nothing can change
 
 An AI, a fresh analysis and a project on GitHub can only choose among allowed settings or turn a trade down. They cannot change the risk, the number of trades, or the share of the money in one trade. Text from news and from GitHub is treated as data. No program from GitHub is ever run.
+
+## The score of good and bad shares
+
+| Part | Counts | Made of |
+|---|---|---|
+| Trend | 30% | Strength against the others (RS), moving averages, ADX, RSI |
+| Low risk | 30% | Calm price, small falls lately |
+| Volume | 20% | More trading on rising than on falling days |
+| Fundamentals | 20% | Return on equity, growth of profit and sales, debt, profit that arrives as cash |
+
+A part that is not known does not count. For banks, debt and cash are left out. ETFs have no fundamentals. The score explains a share; the trade ideas use their own tested rules.
+
+## Faults in the prices
+
+Every move of 25% or more in one day is looked at before any test.
+
+- **One wrong day**, where the price is back the next day: taken out.
+- **A gap between two days** while the market is calm: a split or a company split off, which the source did not adjust. Older prices are brought in line. The app compares it with the known splits and says if it is confirmed.
+- **Anything else** stays, because most are real, such as the banks in 2017 or March 2020. But the share gets no new trade for three months.
+
+During the day, one wrong price does not ring the stop-loss alarm. A jump of 25% asks you to look at your broker's price.
+
+## Costs in the tests
+
+Each buy and each sale pays brokerage (0.1%, from 5 to 20 rupees), STT, exchange and SEBI fees, GST and stamp duty, a sale also the DP charge. Each is done at a price 0.15% worse than the one on the screen.
 
 ## The likely price range
 
