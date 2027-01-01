@@ -80,6 +80,17 @@ class Funds(Case):
         mended = funds.mend(price)
         np.testing.assert_allclose(mended[-1] / mended[0], T.price[-1] / T.price[0], rtol=0.15)
 
+    def test_a_missing_month_does_not_shift_the_others(self):
+        days = funds.month_ends(data.now().date())
+        for day in days:
+            if day != days[40]:
+                funds.month_file(day).parent.mkdir(exist_ok=True)
+                np.savez(funds.month_file(day), code=np.array([7]), price=np.array([10.0]), kind=np.array(["Large cap"]), name=np.array(["A"]))
+        with mock.patch.object(funds, "latest", return_value={}):
+            found = funds.load_table()
+        self.assertEqual(len(found.months), len(days))
+        self.assertTrue(np.isnan(found.price[40, 0]))
+
     def test_index_funds_are_compared_by_index(self):
         self.assertEqual(funds.index_of("UTI Nifty 50 Index Fund"), funds.index_of("HDFC Nifty50 Index Fund"))
         self.assertNotEqual(funds.index_of("UTI Nifty 50 Index Fund"), funds.index_of("UTI Nifty Next 50 Index Fund"))

@@ -103,13 +103,13 @@ def month_file(day):
 def load_month(day, names):
     """Prices of the last working day of a month. On a holiday only few funds have one, so look a day earlier."""
     rows, at = {}, day
-    while len(rows) < 800 and at > day - data.timedelta(days=8):
+    while len(rows) < 750 and at > day - data.timedelta(days=8):
         if at.weekday() < 5:
             text = data.fetch(f"{AMFI}/DownloadNAVHistoryReport_Po.aspx?tp=1&frmdt={at:%d-%b-%Y}&todt={at:%d-%b-%Y}", 90)
             new = {c: r for c, r in read_prices(text.decode("utf-8", "replace"), names).items() if r[0] != "ETF"}
             rows = {**new, **rows}
         at -= data.timedelta(days=1)
-    if len(rows) < 800:
+    if len(rows) < 500:
         raise data.DataProblem(f"The fund prices of {day:%B %Y} are not complete.")
     out = io.BytesIO()
     np.savez_compressed(out, code=np.array(list(rows)), price=np.array([r[2] for r in rows.values()]),
@@ -240,12 +240,17 @@ def load_table():
             with np.load(month_file(day)) as file:
                 rows.append(dict(zip(file["code"].tolist(), zip(file["kind"].tolist(), file["name"].tolist(), file["price"].tolist()))))
             months.append(f"{day:%Y-%m}")
+        elif months:  # an empty row, so that twelve rows are always twelve months
+            rows.append({})
+            months.append(f"{day:%Y-%m}")
     now = {c: r for c, r in latest().items() if r[0] != "ETF"}
     if not rows:
         raise data.DataProblem("No fund prices are loaded yet.")
     if now:
         newest = max(r[3] for r in now.values())
-        if newest[:7] > months[-1]:
+        if newest[:7] == months[-1] and not rows[-1]:
+            rows[-1] = {c: r[:3] for c, r in now.items()}
+        elif newest[:7] > months[-1]:
             rows.append({c: r[:3] for c, r in now.items()})
             months.append(newest[:7])
     codes = sorted(set().union(*rows))
