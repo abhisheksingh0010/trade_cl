@@ -5,7 +5,7 @@ import traceback
 
 import numpy as np
 
-from . import ai, alerts, backtest, book, data, improve, news, outlook, rules, skills, store
+from . import ai, alerts, backtest, book, data, etfs, funds, improve, news, outlook, rules, skills, store
 
 WORK = threading.Lock()
 JOB = {"name": "", "step": "", "part": 0, "error": "", "done": ""}
@@ -68,7 +68,32 @@ def measures(fresh=False):
     return MEMORY["m"], MEMORY["wide"]
 
 
+def is_etf(symbol):
+    return (data.HOME / "etfs.json").exists() and symbol in etfs.listed()
+
+
+def etf_measures(also=()):
+    """The ETFs are measured among themselves. The user's own ones are added."""
+    wanted = {s for s in [*also, *book.mine()["held"], *store.settings()["list"]] if is_etf(s)}
+    files = [data.price_file(s) for s in ("^NSEI", *sorted(wanted))]
+    stamp = (tuple(f.stat().st_mtime if f.exists() else 0 for f in files), tuple(sorted(wanted)), tuple(etfs.chosen()),
+             data.now().date(), data.now().hour >= 16)
+    if MEMORY.get("etf_stamp") != stamp:
+        MEMORY.update(etf_m=etfs.measures(sorted(wanted - set(etfs.chosen()))), etf_stamp=stamp)
+    return MEMORY["etf_m"]
+
+
+def fund_table():
+    path = data.HOME / "funds" / "latest.json"
+    stamp = path.stat().st_mtime if path.exists() else 0
+    if MEMORY.get("fund_stamp") != stamp:
+        MEMORY.update(fund_table=funds.load_table(), fund_stamp=stamp)
+    return MEMORY["fund_table"]
+
+
 def name_of(symbol):
+    if is_etf(symbol):
+        return etfs.listed()[symbol]["name"]
     main, extra = shares()
     return {**main, **extra}.get(symbol, {"name": symbol})["name"]
 
@@ -116,12 +141,12 @@ def checks(m, symbol, settings, t=-1):
     at = lambda table: float(table[t, i])
     return [(bool(ok), words) for ok, words in (
         (at(m.close) > at(m.ma50) > at(m.ma200), "Moving averages: price above the 50-day, and that above the 200-day"),
-        (at(m.rs) >= s["rs_min"], f"RS: stronger than {at(m.rs):.0f}% of shares (needs {s['rs_min']}%)"),
+        (at(m.rs) >= s["rs_min"], f"RS: stronger than {at(m.rs):.0f}% of {'ETFs' if is_etf(symbol) else 'shares'} (needs {s['rs_min']}%)"),
         (at(m.adx) >= s["adx_min"] and at(m.up) > at(m.down), f"ADX: trend strength {at(m.adx):.0f}, going {'up' if at(m.up) > at(m.down) else 'down'} (needs {s['adx_min']}, going up)"),
         (s["rsi_min"] <= at(m.rsi) <= s["rsi_max"], f"RSI: {at(m.rsi):.0f} (needs {s['rsi_min']} to {s['rsi_max']})"),
         (at(m.near) >= s["near_high"], f"Near its high: {at(m.near):.0f}% (needs {s['near_high']}%)"),
         (at(m.move) <= s["max_vol"], f"Calm enough: moves {at(m.move):.1f}% a day (at most {s['max_vol']}%)"),
-        (at(m.turnover) >= 5, "Traded enough to buy and sell easily"))]
+        (at(m.turnover) >= m.least_turnover, "Traded enough to buy and sell easily"))]
 
 
 def mood(m, settings):
@@ -213,10 +238,10 @@ def days_to_results(symbol, dates):
 
 def study(m, symbol, settings, filed, dates, with_ai=True):
     """News, results and AI views on one share, put together as one decision."""
-    f = facts(m, symbol)
-    f["news"] = news.about(symbol, f["name"], filed)
+    f, etf = facts(m, symbol), is_etf(symbol)
+    f["news"] = news.topic(f["sector"]) if etf else news.about(symbol, f["name"], filed)
     try:
-        f["results"] = data.company_results(symbol)
+        f["results"] = None if etf else data.company_results(symbol)
     except data.DataProblem:
         f["results"] = None
     f["results_in"] = days_to_results(symbol, dates)
@@ -231,18 +256,20 @@ def study(m, symbol, settings, filed, dates, with_ai=True):
         brief["notes"] = ("rs = stronger than this percent of 200 shares. season = usual extra percent for the sector in the coming month. "
                           "results_in = days until the next results, if announced. results_due = last day by law for them. "
                           "Results come every quarter, so a date more than a week away is no reason to wait.")
+        if etf:
+            brief = {k: v for k, v in brief.items() if "results" not in k} | {
+                "type": "etf", "follows": f["sector"], "price_above_worth_percent": etfs.premiums(m).get(symbol)}
         views, problems = ai.everyone(brief)
     f.update(views=views, ai_problems=problems, ai=ai.together(views))
     return f
 
 
 def outlook_of(m, horizon):
-    key = (id(m), horizon)
-    if MEMORY.get("ranges_of") != id(m):
-        MEMORY["ranges"], MEMORY["ranges_of"] = {}, id(m)
-    if key not in MEMORY["ranges"]:
-        MEMORY["ranges"][key] = outlook.Ranges(m, horizon)
-    return MEMORY["ranges"][key]
+    if not hasattr(m, "ranges"):
+        m.ranges = {}
+    if horizon not in m.ranges:
+        m.ranges[horizon] = outlook.Ranges(m, horizon)
+    return m.ranges[horizon]
 
 
 def trade_ideas(m, settings, held, filed, dates, most=8, say=lambda n, total: None):
@@ -347,8 +374,16 @@ def analyse(reload=True, start_part=0, end_part=100):
     market = news.market()
     practice = book.practice()
     ideas = trade_ideas(m, settings, practice["held"], filed, dates,
-                        say=lambda n, total: say(f"Studying trade {n + 1} of {total}", 60 + 32 * n / max(total, 1)))
-    say("Writing the report", 94)
+                        say=lambda n, total: say(f"Studying trade {n + 1} of {total}", 60 + 28 * n / max(total, 1)))
+    for words, work, part in (("ETFs", lambda: analyse_etfs(reload or start_part > 0), 90), ("mutual funds", lambda: missing.extend(analyse_funds(
+            reload or start_part > 0, lambda done, total: say(f"Loading mutual funds, month {done} of {total}", 92 + 3 * done / total))), 92)):
+        say(f"Studying {words}", part)
+        try:
+            work()
+        except (data.DataProblem, OSError, ValueError, KeyError, IndexError) as problem:
+            traceback.print_exc()
+            missing.append(f"The report on {words} could not be made." + (f" {problem}" if isinstance(problem, data.DataProblem) else ""))
+    say("Writing the report", 96)
     everyone = sorted((facts(m, s) for s in m.panel.symbols if not np.isnan(m.ma200[-1, m.panel.place[s]])), key=lambda f: -f["score"])
     report = {"time": data.now().isoformat(timespec="minutes"), "day": data.day_text(m.panel.days[-1]), "mood": mood(m, settings),
               "market_news": market, "ideas": ideas, "shares": everyone, "rushing": rushing(m), "after": outlook.after_rushes(m),
@@ -362,6 +397,78 @@ def analyse(reload=True, start_part=0, end_part=100):
         store.put("report", report)
     idea_alerts(report, old)
     return report
+
+
+# ---- ETFs and mutual funds ---------------------------------------------------------------------------------------
+
+def analyse_etfs(refresh=True):
+    """The report on ETFs, and the stop-losses of the user's own ones."""
+    if refresh:
+        etfs.update([s for s in [*book.mine()["held"], *store.settings()["list"]]])
+    m, settings = etf_measures(), current()
+    with store.LOCK:
+        for kind, row in book.advance_mine(m, settings):
+            mine_alert(kind, row)
+    fit, _ = rules.signals(m, settings)
+    rows, known, above = [], etfs.listed(), etfs.premiums(m)
+    for symbol, i in m.panel.place.items():
+        if np.isnan(m.ma200[-1, i]):
+            continue
+        f = facts(m, symbol)
+        rows.append({**{k: f[k] for k in ("symbol", "name", "sector", "price", "change", "gain_month", "gain_quarter", "gain_year", "rs",
+                                          "rsi", "adx", "score", "verdict", "pressure", "pressure_name")},
+                     "turnover": round(float(m.turnover[-1, i]), 1), "premium": above.get(symbol),
+                     "sort": known[symbol]["sort"], "buy": bool(fit[-1, i]),
+                     "others": sum(v["sector"].upper() == f["sector"].upper() for v in known.values()) - 1,
+                     "range": outlook_of(m, 20).of(f["price"], f["usual_move"], f["pressure"], f["above"])})
+    store.put("etf_report", {"day": data.day_text(m.panel.days[-1]), "time": data.now().isoformat(timespec="minutes"),
+                             "rows": sorted(rows, key=lambda r: -r["score"]), "exam": outlook.exam(m, 20),
+                             "proof": etfs.proof(m, settings, limits(), float(store.settings()["capital"]))})
+
+
+def analyse_funds(refresh=True, say=lambda done, total: None):
+    """The report on mutual funds, and a warning if one of the user's funds became weak. Returns what is missing."""
+    missing = funds.update(say) if refresh else []
+    table, weights = fund_table(), funds.checked(store.settings()["fund_weights"])
+    rows = funds.report(table, weights)
+    key = [sorted(weights.items()), table.months[-1], len(table.months)]
+    old = store.get("fund_report") or {}
+    exam = old["exam"] if old.get("key") == store.json.loads(store.json.dumps(key)) else funds.Past(table).exam(weights)
+    report = {"key": key, "time": data.now().isoformat(timespec="minutes"), "day": max(r["day"] for r in rows), "rows": rows,
+              "exam": exam, "months": len(table.months)}
+    store.put("fund_report", report)
+    with store.LOCK:
+        mine, now = store.get("my_funds") or {}, {str(r["code"]): r for r in rows}
+        for code, h in mine.items():
+            r = now.get(code)
+            if r and r["verdict"] == "bad" and h.get("verdict") not in ("bad", None):
+                alerts.send("fund", f"Your fund became weak: {r['name']}",
+                            f"It is now among the lowest 30% of funds of its kind ({r['kind']}). Do not hurry: one weak year says "
+                            "little. Look at the reason, the exit charge and the tax first.", key=f"f{code}{table.months[-1]}")
+            if r:
+                h["verdict"] = r["verdict"]
+        store.put("my_funds", mine)
+    return missing
+
+
+def study_fund(code):
+    """News, cost and the AI's view on one mutual fund."""
+    table, report = fund_table(), store.get("fund_report") or {"rows": []}
+    f = next((dict(r) for r in report["rows"] if r["code"] == code), None)
+    if not f:
+        raise data.DataProblem("This fund is not known.")
+    f["news"] = news.topic(f["name"], 30)
+    known = funds.costs_of(f["house"])
+    f["cost"] = known.get(funds.plain_name(f["name"]))
+    views, problems = [], []
+    if ai.active():
+        brief = {k: f[k] for k in ("name", "house", "kind", "peers", "year1", "year3", "year5", "steady", "fall", "wild", "score", "verdict", "cost")}
+        brief.update(type="fund", past_of_this_kind=funds.one(table, code)["past"], news=[
+            {"when": n["time"][:10], "title": n["title"], "source": n["source"]} for n in f["news"]["items"]],
+            notes="year1, year3, year5 = gain in percent a year. steady = percent of 12-month periods in which it beat the middle fund of "
+                  "its kind. fall = deepest fall in three years. score = place among funds of its kind, 100 is best. cost = percent a year.")
+        views, problems = ai.everyone(brief)
+    return {**f, "views": views, "ai": ai.together(views), "ai_problems": problems, "time": data.now().isoformat(timespec="minutes")}
 
 
 def practice_alert(kind, row):
@@ -462,6 +569,8 @@ def watch_news():
     except data.DataProblem:
         filed = {}
     for symbol in {**book.mine()["held"], **book.practice()["held"]}:
+        if is_etf(symbol):
+            continue  # news about a whole market names many companies
         for title in news.about(symbol, name_of(symbol), filed, days=1)["grave"][:1]:
             alerts.send("news", f"Serious news about {symbol}", f"{title}\nRead it, and think about selling.", symbol, f"g{symbol}{today}")
 
@@ -529,11 +638,19 @@ def fresh():
     from_ideas = [i for i in ideas if rules.checked(i["settings"]) == result["best"]]
     if good:
         store.change_settings(rules=result["best"])
-    report = analyse(reload=False, start_part=70, end_part=99)
+    tell("Testing the score of mutual funds", 70)
+    try:
+        for_funds = funds.search(fund_table(), store.settings()["fund_weights"], seed=len(rounds) + 1)
+        if for_funds["better"]:
+            store.change_settings(fund_weights=for_funds["new_weights"])
+    except data.DataProblem as problem:
+        for_funds = None
+        notes.append(str(problem))
+    report = analyse(reload=False, start_part=72, end_part=99)
     was = {f["symbol"] for f in (before or {}).get("shares", []) if f["verdict"] == "good"}
     is_ = {f["symbol"] for f in report["shares"] if f["verdict"] == "good"}
     rounds.append({
-        "time": data.now().isoformat(timespec="minutes"), "kept": not good, "why": why, "changed": changed, "old_rules": settings,
+        "time": data.now().isoformat(timespec="minutes"), "funds": for_funds, "kept": not good, "why": why, "changed": changed, "old_rules": settings,
         "new_rules": result["best"] if good else settings, "tried": result["tried"], "now_exam": result["now_exam"],
         "best_exam": result["best_exam"], "honest": result["honest"], "exam_from": data.day_text(m.panel.days[result["exam_start"]]),
         "exams_before": exams, "skills": found, "ideas": [{k: i[k] for k in ("change", "why", "from")} for i in ideas],
@@ -549,4 +666,5 @@ def go_back(number):
     rounds = store.get("rounds") or []
     if not 0 <= number < len(rounds):
         raise data.DataProblem("This analysis is not known.")
-    store.change_settings(rules=rounds[number]["old_rules"])
+    before = rounds[number]
+    store.change_settings(rules=before["old_rules"], **({"fund_weights": before["funds"]["old_weights"]} if before.get("funds") else {}))

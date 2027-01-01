@@ -1,5 +1,6 @@
 """Free market data: NSE's public files and Yahoo's price charts. Everything is kept in the data folder."""
 import csv
+import gzip
 import io
 import json
 import os
@@ -36,15 +37,19 @@ def now():
 
 def fetch(url, timeout=25, tries=3, headers=None, body=None):
     """Read a public address. Waits and tries again when a server is busy."""
-    request = urllib.request.Request(url, data=body, headers={"User-Agent": "Mozilla/5.0", **(headers or {})})
+    request = urllib.request.Request(url, data=body, headers={
+        "User-Agent": "Mozilla/5.0", "Accept-Encoding": "gzip", **(headers or {})})
     for turn in range(tries):
         try:
             with urllib.request.urlopen(request, timeout=timeout) as answer:
-                return answer.read(30_000_000)
+                found = answer.read(30_000_000)
+                if answer.headers.get("Content-Encoding") == "gzip":
+                    found = gzip.GzipFile(fileobj=io.BytesIO(found)).read(60_000_000)
+                return found
         except urllib.error.HTTPError as error:
             if error.code in (400, 401, 403, 404) or turn == tries - 1:
                 raise DataProblem(f"{urllib.parse.urlsplit(url).hostname} answered {error.code}.") from None
-        except OSError as error:
+        except (OSError, EOFError) as error:
             if turn == tries - 1:
                 raise DataProblem(f"{urllib.parse.urlsplit(url).hostname} cannot be reached ({error}).") from None
         time.sleep(1.5 * (turn + 1))
@@ -197,7 +202,7 @@ def mend(fields, index):
     with np.errstate(all="ignore"):
         night, day = opened[1:] / close[:-1], close[1:] / close[:-1]
         calm = (index[1:] / index[:-1] > 0.95)[:, None]
-        for t, i in zip(*np.nonzero((night < 0.72) & (day < 0.75) & calm)):
+        for t, i in zip(*np.nonzero(((night < 0.72) & (day < 0.75) | (night > 1.9) & (day > 1.8)) & calm)):
             for f in ("open", "high", "low", "close"):
                 fields[f][:t + 1, i] *= night[t, i]
             fields["volume"][:t + 1, i] /= night[t, i]

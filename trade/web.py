@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from flask import Flask, Response, request, send_from_directory
 
-from . import ai, alerts, book, data, engine, outlook, rules, store
+from . import ai, alerts, book, data, engine, etfs, funds, outlook, rules, store
 
 PORT = 8420
 app = Flask(__name__, static_folder=None)
@@ -144,15 +144,30 @@ def listed():
     return found
 
 
+def everything():
+    """Shares and ETFs for the search box."""
+    found = dict(listed())
+    if (data.HOME / "etfs.json").exists():
+        found.update({s: f"{v['name']} (ETF)" for s, v in etfs.listed().items()})
+    return found
+
+
 def known_symbol(value):
     symbol = str(value).upper().strip()
-    if not re.fullmatch(r"[A-Z0-9&-]{1,20}", symbol) or symbol not in listed():
+    if not re.fullmatch(r"[A-Z0-9&-]{1,20}", symbol) or symbol not in everything():
         raise data.DataProblem("This share is not known at NSE. Choose one from the list.")
     return symbol
 
 
 def have(symbol):
-    """Make sure the prices of a share are here, also when it is not one of the Nifty 200."""
+    """Make sure the prices of a share are here, also when it is not one of the Nifty 200. Returns its measures."""
+    if engine.is_etf(symbol):
+        if symbol not in etfs.chosen() and not data.price_file(symbol).exists():
+            data.update_prices(symbol)
+        m = engine.etf_measures([symbol])
+        if symbol not in m.panel.place:
+            raise data.DataProblem(f"No prices for {symbol}.")
+        return m
     main, extra = engine.shares()
     if symbol not in main and symbol not in extra:
         data.update_prices(symbol)
@@ -172,9 +187,14 @@ def search():
     words = request.args.get("q", "").lower().strip()
     if not words:
         return {"found": []}
-    rows = [(s, n) for s, n in listed().items() if words in s.lower() or words in n.lower()]
+    rows = [(s, n) for s, n in everything().items() if words in s.lower() or words in n.lower()]
     rows.sort(key=lambda r: (not r[0].lower().startswith(words), not r[1].lower().startswith(words), len(r[0])))
-    return {"found": [{"symbol": s, "name": n} for s, n in rows[:12]]}
+    found = [{"symbol": s, "name": n} for s, n in rows[:8]]
+    parts = words.split()
+    for r in (store.get("fund_report") or {"rows": []})["rows"] if len(words) > 2 else []:
+        if len(found) < 14 and all(p in r["name"].lower() for p in parts):
+            found.append({"fund": r["code"], "symbol": "Fund", "name": r["name"]})
+    return {"found": found}
 
 
 @api("share/<symbol>")
@@ -199,16 +219,17 @@ def share(symbol):
         year.append({"month": month, "years": len(gains), "average": round(100 * float(np.mean(gains)), 1) if gains else None,
                      "up": sum(g > 0 for g in gains)})
     marks = outlook.rushes(m)[-120:, i]
-    return {"facts": f, "line": [r for r in line if r[1]], "ranges": ranges, "months": year, "stop": round(stop, 2), "target": round(target, 2),
+    etf = engine.is_etf(symbol)
+    extra = {"follows": f["sector"], "exam": (store.get("etf_report") or {}).get("exam"), "premium": etfs.premiums(m).get(symbol), "turnover": f["turnover"],
+             "others": sorted(s for s, v in etfs.listed().items() if v["sector"].upper() == f["sector"].upper() and s != symbol)[:12]} if etf else None
+    return {"etf": extra, "facts": f, "line": [r for r in line if r[1]], "ranges": ranges, "months": year, "stop": round(stop, 2), "target": round(target, 2),
             "buy": bool(rules.signals(m, settings)[0][-1, i]), "checks": engine.checks(m, symbol, settings),
             "rushes": [[data.day_text(d), int(k)] for d, k in zip(m.panel.days[-120:], marks) if k],
             "study": (store.get("studies") or {}).get(symbol)}
 
 
 def study_many(symbols):
-    for symbol in symbols:
-        have(symbol)
-    _, m = engine.measures()
+    tables = {symbol: have(symbol) for symbol in symbols}
     try:
         filed = data.filings()
     except data.DataProblem:
@@ -216,7 +237,7 @@ def study_many(symbols):
     dates = data.result_dates()
     for count, symbol in enumerate(symbols):
         engine.tell(f"Studying {symbol}, {count + 1} of {len(symbols)}", 5 + 95 * count / len(symbols))
-        f = engine.study(m, symbol, engine.current(), filed, dates)
+        f = engine.study(tables[symbol], symbol, engine.current(), filed, dates)
         kept = {k: f[k] for k in ("news", "results", "results_in", "results_due", "views", "ai", "ai_problems", "score", "verdict", "price", "day",
                                   "pressure_name", "name")} | {"time": data.now().isoformat(timespec="minutes"), "ranges": f["ranges"]}
         with store.LOCK:
@@ -243,6 +264,74 @@ def my_list(body):
             have(symbol)
             now.append(symbol)
         store.change_settings(list=now[-40:])
+
+
+# ---- ETFs and mutual funds ---------------------------------------------------------------------------------------
+
+@api("etfs")
+def etf_report():
+    return {"report": store.get("etf_report")}
+
+
+@api("funds")
+def fund_report():
+    return {"report": store.get("fund_report"), "mine": store.get("my_funds") or {}, "list": store.settings()["fund_list"],
+            "studies": store.get("fund_studies") or {}}
+
+
+def known_fund(value):
+    """The row of a fund in the report."""
+    found = next((r for r in (store.get("fund_report") or {"rows": []})["rows"] if str(r["code"]) == str(value)), None)
+    if not found:
+        raise data.DataProblem("This fund is not known.")
+    return found
+
+
+@api("funds/<code>")
+def fund(code):
+    row = known_fund(code)
+    return {"fund": row, **funds.one(engine.fund_table(), row["code"]), "study": (store.get("fund_studies") or {}).get(code),
+            "mine": (store.get("my_funds") or {}).get(code), "listed": row["code"] in store.settings()["fund_list"]}
+
+
+def study_funds(codes):
+    for count, code in enumerate(codes):
+        engine.tell(f"Studying fund {count + 1} of {len(codes)}", 5 + 95 * count / len(codes))
+        found = engine.study_fund(code)
+        with store.LOCK:
+            known = store.get("fund_studies") or {}
+            known.pop(str(code), None)
+            store.put("fund_studies", dict([*known.items(), (str(code), found)][-40:]))
+
+
+@api("funds/study", "POST")
+def fund_study(body):
+    codes = [known_fund(c)["code"] for c in list(body["codes"])[:10]]
+    if not codes:
+        raise data.DataProblem("Choose at least one fund.")
+    if not engine.start("Detailed study", study_funds, codes):
+        raise data.DataProblem("Another analysis is running. Wait until it is finished.")
+
+
+@api("funds/list", "POST")
+def fund_list(body):
+    code = known_fund(body["code"])["code"]
+    with store.LOCK:
+        now = [c for c in store.settings()["fund_list"] if c != code]
+        store.change_settings(fund_list=(now + [code] if body.get("on") else now)[-40:])
+
+
+@api("funds/mine", "POST")
+def my_fund(body):
+    row = known_fund(body["code"])
+    with store.LOCK:
+        mine = store.get("my_funds") or {}
+        if body.get("remove"):
+            mine.pop(str(row["code"]), None)
+        else:
+            mine[str(row["code"])] = {"units": number(body["units"], "The number of units"), "paid": number(body["paid"], "The money you paid"),
+                                      "verdict": row["verdict"]}
+        store.put("my_funds", mine)
 
 
 # ---- the user's own trades ---------------------------------------------------------------------------------------

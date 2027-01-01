@@ -21,6 +21,19 @@ The app looks at what happened after all similar days of all shares: same kind o
 
 "Profit booking" means heavy selling near a high in a rising trend. "Loss booking" means heavy selling in a falling trend.
 
+## ETFs
+
+The app takes NSE's list, and keeps for each index or metal the ETF that is traded most, if that is at least half a crore rupees a day. Liquid ETFs are left out. They get the same measures as shares, but are compared only with each other. "Above its worth" compares the closing price with the value that the fund house gave for the same day.
+
+## Mutual funds
+
+- The prices are AMFI's own, for the end of each month of the last ten years. Funds that were closed are in them too, so the past does not look better than it was. Only direct plans with growth are used.
+- A fund is compared only with funds of its kind, and an index fund only with funds of the same index. It needs three years of prices and at least five funds to compare.
+- The score is the place in that group from 0 to 100. It counts the gain of one, three and five years, how often the fund beat the middle fund, and how deep it fell. The upper 30% is good, the lowest 30% is bad.
+- The test goes back to each quarter since 2019, scores the funds with what was known then, and looks at the next twelve months.
+- The yearly cost is shown after a detailed study. It is not in the score, because old costs are not known and so it cannot be tested.
+- There is no stop-loss. Funds are for years, and selling has exit charges and tax.
+
 ## The fresh analysis
 
 About 320 sets of rules, some of them ideas that the AI read in new projects, play through the older years. The one that is good in most years, and whose neighbours are good as well, takes an exam on the last two years. It replaces your rules only if it earns clearly more for the risk, and does not fall deeper. Each further exam on the same years makes luck more likely, so the bar rises each time.
@@ -42,6 +55,7 @@ News cannot be tested this way: nobody has all the news of the past, and an AI m
 | `trade/rules.py` | The rules, their allowed settings and the limits of risk |
 | `trade/backtest.py` | Plays the rules on old prices, with costs |
 | `trade/outlook.py` | Heavy buying and selling, and price ranges |
+| `trade/etfs.py`, `trade/funds.py` | ETFs and mutual funds |
 | `trade/improve.py`, `trade/skills.py` | The fresh analysis and the search on GitHub |
 | `trade/ai.py` | Any AI model |
 | `trade/book.py` | Practice money and your own trades |

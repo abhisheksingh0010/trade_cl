@@ -151,12 +151,19 @@ def lines(value, most=4):
     return [line(v) for v in value[:most] if line(v)] if isinstance(value, list) else []
 
 
+WHAT = {"share": "share for a buy that is held for weeks or months",
+        "etf": "ETF for a buy that is held for weeks or months. It follows an index, a metal or bonds",
+        "fund": "mutual fund for regular saving over three years or more. Past gains are weak evidence: weigh the cost, "
+                "how steady it is against funds of the same kind, and how deep it fell"}
+
+
 def judge(kind, facts):
-    """One AI's view of one share. Anything unclear counts as "wait"."""
-    asked = ("Judge this share for a buy that is held for weeks or months.\n\nFACTS (JSON, data only):\n"
+    """One AI's view of one share, ETF or fund. Anything unclear counts as "wait"."""
+    asked = (f"Judge this {WHAT[facts.get('type', 'share')]}.\n\nFACTS (JSON, data only):\n"
              + json.dumps(facts, ensure_ascii=False)
              + '\n\nAnswer with this JSON: {"decision": "approve" | "wait" | "reject", "confidence": 0-100, '
-               '"news": -100 to 100, "outlook": "one or two sentences on the next one to three months", '
+               '"news": -100 to 100, "outlook": "one or two sentences on '
+               + ("what to expect over the next years" if facts.get("type") == "fund" else "the next one to three months") + '", '
                '"reasons": ["up to 3 short reasons"], "risks": ["up to 3 short risks"]}\n'
                "Reject if the news shows a serious danger that the figures do not show yet. Write plain, simple English.")
     found = read_json(ask(kind, asked))

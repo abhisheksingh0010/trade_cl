@@ -9,7 +9,8 @@ from . import data
 
 LOCK = threading.RLock()
 DEFAULTS = {"capital": 100000, "risk_percent": 0.5, "telegram_chat": "", "mac_alerts": True, "watch": True,
-            "ai_every": False, "ai": {"claude": {"on": False, "model": ""}}, "rules": None, "list": []}
+            "ai_every": False, "ai": {"claude": {"on": False, "model": ""}}, "rules": None, "list": [],
+            "fund_weights": None, "fund_list": []}
 
 
 @contextmanager
