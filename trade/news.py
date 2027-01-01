@@ -57,6 +57,17 @@ def about(symbol, name, filed=None, days=7):
     return {"items": out[:12], "missing": missing, **opinion(out[:12])}
 
 
+def topic(words, days=7):
+    """News about a fund, or about what an ETF follows."""
+    words, missing, items = re.sub(r"[()]", " ", words), False, []
+    try:
+        items = data.google_news(words if "fund" in words.lower() else f"{words} India price", days)
+    except data.DataProblem:
+        missing = True
+    items = sorted(items, key=lambda i: i["time"], reverse=True)[:10]
+    return {"items": items, "missing": missing, **opinion(items)}
+
+
 def market():
     items, missing = [], False
     for words in ("Nifty Sensex stock market today", "RBI OR inflation OR FII Indian stock market",

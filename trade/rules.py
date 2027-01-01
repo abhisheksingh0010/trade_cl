@@ -44,6 +44,7 @@ class Measures:
 
     def __init__(self, panel):
         self.panel = panel
+        self.least_turnover = 5  # crore rupees a day
         with warnings.catch_warnings(), np.errstate(all="ignore"):
             warnings.simplefilter("ignore", RuntimeWarning)
             self.work(panel)
@@ -101,7 +102,7 @@ def signals(m, settings):
     with np.errstate(all="ignore"):
         fit = (m.traded & (m.close > m.ma50) & (m.ma50 > m.ma200) & (m.rs >= s["rs_min"]) & (m.adx >= s["adx_min"])
                & (m.up > m.down) & (m.rsi >= s["rsi_min"]) & (m.rsi <= s["rsi_max"]) & (m.near >= s["near_high"])
-               & (m.move <= s["max_vol"]) & (m.turnover >= 5) & (abs(m.change) < 0.12))
+               & (m.move <= s["max_vol"]) & (m.turnover >= m.least_turnover) & (abs(m.change) < 0.12))
         weight = 2 + s["w_flow"] + s["w_calm"] + s["w_season"]
         score = (2 * m.rs + s["w_flow"] * np.nan_to_num(m.flow_rank) + s["w_calm"] * np.nan_to_num(m.calm_rank)
                  + s["w_season"] * np.nan_to_num(m.season_rank)) / weight

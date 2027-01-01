@@ -1,6 +1,6 @@
 # Trade helper
 
-A private app for the Indian share market. It studies the 200 largest shares (Nifty 200), finds trade ideas, tells you when to buy, when to sell and where to put the stop-loss, and learns from your request for a fresh analysis.
+A private app for the Indian share market. It studies the 200 largest shares (Nifty 200), finds trade ideas, tells you when to buy, when to sell and where to put the stop-loss, compares ETFs and mutual funds, and learns from your request for a fresh analysis.
 
 **It never places an order, and it cannot promise a profit.** You decide and trade with your own broker.
 
@@ -24,8 +24,10 @@ If Python is missing, get it from [python.org](https://www.python.org/downloads/
 | Trade ideas | Each idea with stop-loss, number of shares, possible loss, news and the AI's opinion |
 | Good and bad shares | A score from 0 to 100 for every share |
 | Heavy buying and selling | Shares where heavy buying, profit booking or loss booking has begun, with a likely price range |
-| My selection | Shares that you choose, studied in detail with the latest news and results |
-| My trades | What you really bought. The app watches it and tells you when to sell |
+| ETFs | One ETF for each index or metal, the one that is easiest to sell, with score, likely range and whether the market asks too much for it |
+| Mutual funds | About 1,700 direct plans, each compared with funds of its own kind: good, watch or bad. Also your own funds |
+| My selection | Shares, ETFs and funds that you choose, studied in detail with the latest news |
+| My trades | Shares and ETFs that you really bought. The app watches it and tells you when to sell |
 
 **Section 2: Fresh analysis.** Only when you press the button, it starts again from nothing: new prices, news and trading skills from GitHub. It tests new rules on old prices and changes section 1 only if they pass an exam on years they have not seen. You can always go back.
 
@@ -42,7 +44,7 @@ The AI reads the news and the figures. It may turn a trade down. It can never ra
 
 ## Alerts
 
-Alerts show in the app, on your Mac, and on your phone by Telegram (free, set up under Settings). You get one when there is a buy idea, when the price enters the buying range, when to raise the stop-loss, when a stop-loss or target is hit, when the rules say to leave, and when there is serious news.
+Alerts show in the app, on your Mac, and on your phone by Telegram (free, set up under Settings). You get one when there is a buy idea, when the price enters the buying range, when to raise the stop-loss, when a stop-loss or target is hit, when the rules say to leave, when there is serious news, and when one of your mutual funds falls to the lowest 30% of its kind.
 
 Alerts come only while the app is running and the Mac is awake. Prices are free ones and can be some minutes late. **Always set the stop-loss with your broker too.**
 
@@ -62,6 +64,10 @@ So the rules did what you asked first: they kept the risk low. But they earned l
 
 The price ranges are honest: in the last two years about 80% of prices ended inside the 80% range. The direction cannot be foretold: it was right about half the time.
 
+**ETFs.** The same rules earned 2.0% a year on ETFs since 2018, and holding the same ETFs in equal parts 12.4%. In the last two years it was -0.1% against 5.7%. They did keep the deepest fall small: 9% against 27%. So for ETFs the app shows the report, but sends no buying alerts.
+
+**Mutual funds.** In 25 tests since 2019, 59 of 100 funds rated good beat the middle fund of their kind in the next year, and 40 of 100 rated bad. But on average both gained about the same. Use the score to avoid weak funds, not to change funds often.
+
 More in [how it works](docs/how-it-works.md) and [what it is based on](docs/research.md).
 
 ## Good to know
@@ -69,4 +75,4 @@ More in [how it works](docs/how-it-works.md) and [what it is based on](docs/rese
 - All data stays in the folder `data` on your computer. Keys are in a file that only you can read. Nothing of it goes to GitHub.
 - Only your own computer can open the app.
 - It is for your own use. Giving tips to others may need a registration with SEBI.
-- Prices come from Yahoo, lists and deals from NSE, news from Google News. They are free and may change or stop.
+- Prices come from Yahoo, fund prices and costs from AMFI, lists and deals from NSE, news from Google News. They are free and may change or stop.
