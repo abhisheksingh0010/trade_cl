@@ -1,0 +1,72 @@
+# Trade helper
+
+A private app for the Indian share market. It studies the 200 largest shares (Nifty 200), finds trade ideas, tells you when to buy, when to sell and where to put the stop-loss, and learns from your request for a fresh analysis.
+
+**It never places an order, and it cannot promise a profit.** You decide and trade with your own broker.
+
+## Start it on a Mac
+
+1. On this page press **Code**, then **Download ZIP**, and open the ZIP file. (Or clone it in VS Code.)
+2. Double-click `start.command`. If the Mac refuses to open it, go to System Settings, Privacy & Security, and press **Open Anyway**.
+3. The app opens in your browser. Press **Start the analysis**.
+
+In VS Code you can also use the menu Terminal, Run Task, **Start the trade helper**.
+
+If Python is missing, get it from [python.org](https://www.python.org/downloads/). On Windows or Linux, run `pip install -r requirements.txt` and then `python -m trade`.
+
+## What it does
+
+**Section 1: Trades**
+
+| Page | What it is for |
+|---|---|
+| Today | Market mood, the ideas for the next morning, and your practice money |
+| Trade ideas | Each idea with stop-loss, number of shares, possible loss, news and the AI's opinion |
+| Good and bad shares | A score from 0 to 100 for every share |
+| Heavy buying and selling | Shares where heavy buying, profit booking or loss booking has begun, with a likely price range |
+| My selection | Shares that you choose, studied in detail with the latest news and results |
+| My trades | What you really bought. The app watches it and tells you when to sell |
+
+**Section 2: Fresh analysis.** Only when you press the button, it starts again from nothing: new prices, news and trading skills from GitHub. It tests new rules on old prices and changes section 1 only if they pass an exam on years they have not seen. You can always go back.
+
+## Choose an AI
+
+Under **Settings** you can switch on one or more:
+
+- **Claude** or **ChatGPT** with the plan you already have, through the Claude Code or Codex app on your computer. No key.
+- **Gemini** with a free key from [aistudio.google.com](https://aistudio.google.com).
+- OpenAI or Anthropic with a paid key.
+- Any other model with the OpenAI format, such as [Ollama](https://ollama.com), which runs free on your own computer.
+
+The AI reads the news and the figures. It may turn a trade down. It can never raise your risk. Without an AI the app works too.
+
+## Alerts
+
+Alerts show in the app, on your Mac, and on your phone by Telegram (free, set up under Settings). You get one when there is a buy idea, when the price enters the buying range, when to raise the stop-loss, when a stop-loss or target is hit, when the rules say to leave, and when there is serious news.
+
+Alerts come only while the app is running and the Mac is awake. Prices are free ones and can be some minutes late. **Always set the stop-loss with your broker too.**
+
+## How good are the rules?
+
+Tested day by day on ten years of prices, with costs, at a risk of 0.5% for each trade:
+
+| | These rules | Nifty 50 | The same shares in equal parts |
+|---|---|---|---|
+| All years since 2018, a year | 7.0% | 10.2% | 19.9% |
+| Deepest fall in that time | 13.5% | 38.4% | 37.3% |
+| The last two years, a year | **-2.3%** | 3.2% | 6.4% |
+
+(On 1 January 2027, with the rules that the app starts with.)
+
+So the rules did what you asked first: they kept the risk low. But they earned less than simply holding an index fund, and they lost a little in the last two years. That is why the app starts with practice money and says "Practice only" until all its checks are met. The app shows the exact figures of the day on the page Trade ideas.
+
+The price ranges are honest: in the last two years about 80% of prices ended inside the 80% range. The direction cannot be foretold: it was right about half the time.
+
+More in [how it works](docs/how-it-works.md) and [what it is based on](docs/research.md).
+
+## Good to know
+
+- All data stays in the folder `data` on your computer. Keys are in a file that only you can read. Nothing of it goes to GitHub.
+- Only your own computer can open the app.
+- It is for your own use. Giving tips to others may need a registration with SEBI.
+- Prices come from Yahoo, lists and deals from NSE, news from Google News. They are free and may change or stop.

@@ -1,0 +1,28 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.13"}
+          - {os: macos-latest, python: "3.10"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -r requirements.txt
+      - run: python -m unittest
+      - name: The app starts from a double-click
+        run: |
+          TRADE_NO_BROWSER=1 ./start.command &
+          for i in $(seq 60); do curl -sf http://localhost:8420/api/state && exit 0; sleep 2; done
+          exit 1
