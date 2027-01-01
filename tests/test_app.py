@@ -144,7 +144,7 @@ class Practice(Case):
 
     def test_old_low_does_not_count_for_a_new_trade(self):
         today = data.now().date().isoformat()
-        store.put("mine", {"held": {"S0": self.hold(stop=90.0, entry=100.0, day=today, at="11:00")}, "closed": []})
+        store.put("mine", {"held": {"S0": self.hold(stop=90.0, entry=100.0, day=today, at="11:00", mark=[today, 100.0])}, "closed": []})
         bars = [{"time": "10:00", "high": 95, "low": 85}, {"time": "11:05", "high": 101, "low": 99}]
         with mock.patch.object(data, "quote", return_value={"price": 100.0, "day": today, "open": 90, "bars": bars, "time": ""}):
             engine.watch()
@@ -178,7 +178,7 @@ class Ai(Case):
     def test_ai_can_stop_a_trade_but_never_add_risk(self):
         plain = self.ideas(None)
         self.assertTrue(plain)
-        greedy = {"ai": "X", "decision": "approve", "confidence": 100, "risks": [], "reasons": [], "n": 9999, "stop": 1,
+        greedy = {"ai": "X", "decision": "approve", "confidence": 100, "news": 100, "risks": [], "reasons": [], "n": 9999, "stop": 1,
                   "risk_percent": 50}
         for a, b in zip(plain, self.ideas(greedy)):
             self.assertEqual([a[k] for k in ("n", "stop", "target", "risk_percent", "state")],

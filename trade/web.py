@@ -222,7 +222,11 @@ def share(symbol):
     etf = engine.is_etf(symbol)
     extra = {"follows": f["sector"], "exam": (store.get("etf_report") or {}).get("exam"), "premium": etfs.premiums(m).get(symbol), "turnover": f["turnover"],
              "others": sorted(s for s, v in etfs.listed().items() if v["sector"].upper() == f["sector"].upper() and s != symbol)[:12]} if etf else None
-    return {"etf": extra, "facts": f, "line": [r for r in line if r[1]], "ranges": ranges, "months": year, "stop": round(stop, 2), "target": round(target, 2),
+    limit, up_to = engine.limits(), f["price"] * (1 + rules.RISK["gap_percent"] / 100)
+    part, capital = engine.risk_now(engine.measures()[0], settings), float(store.settings()["capital"])
+    n, loss, cost = engine.sized(capital, up_to, stop, part, limit["most_in_one"])
+    size = {"n": n, "loss": loss, "cost": cost, "up_to": round(up_to, 2), "part": round(100 * loss / capital, 2)}
+    return {"size": size, "mood": engine.mood(engine.measures()[0], settings), "etf": extra, "facts": f, "line": [r for r in line if r[1]], "ranges": ranges, "months": year, "stop": round(stop, 2), "target": round(target, 2),
             "buy": bool(rules.signals(m, settings)[0][-1, i]), "checks": engine.checks(m, symbol, settings),
             "rushes": [[data.day_text(d), int(k)] for d, k in zip(m.panel.days[-120:], marks) if k],
             "study": (store.get("studies") or {}).get(symbol)}

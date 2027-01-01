@@ -3,6 +3,8 @@
 - Read `docs/how-it-works.md` first. Run `python -m unittest` before and after a change.
 - The app never places orders. Do not add a broker's order address.
 - `rules.RISK` holds the limits. No AI answer, setting or fresh analysis may loosen them.
+- The rules pick trades. News and AI may only stop a trade or make it smaller.
+- Price faults are repaired in `data.mend` only if they are proven. Real crashes stay in the tests.
 - No rule may use a later day. `Panel.upto`, `funds.Table.upto` and their tests check this.
 - Fund tests must include closed funds. AMFI's site is free: load little and keep it.
 - Do not tune the rules until the last two years look good. They are the exam.

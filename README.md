@@ -22,7 +22,7 @@ If Python is missing, get it from [python.org](https://www.python.org/downloads/
 |---|---|
 | Today | Market mood, the ideas for the next morning, and your practice money |
 | Trade ideas | Each idea with stop-loss, number of shares, possible loss, news and the AI's opinion |
-| Good and bad shares | A score from 0 to 100 for every share |
+| Good and bad shares | A score from 0 to 100 for every share, in four parts: trend, low risk, volume and fundamentals, so that you see why |
 | Heavy buying and selling | Shares where heavy buying, profit booking or loss booking has begun, with a likely price range |
 | ETFs | One ETF for each index or metal, the one that is easiest to sell, with score, likely range and whether the market asks too much for it |
 | Mutual funds | About 1,700 direct plans, each compared with funds of its own kind: good, watch or bad. Also your own funds |
@@ -40,7 +40,7 @@ Under **Settings** you can switch on one or more:
 - OpenAI or Anthropic with a paid key.
 - Any other model with the OpenAI format, such as [Ollama](https://ollama.com), which runs free on your own computer.
 
-The AI reads the news and the figures. It may turn a trade down. It can never raise your risk. Without an AI the app works too.
+The AI reads the news and the figures. It may turn a trade down. It can make a trade smaller. It can never choose a share or raise your risk. Without an AI the app works too.
 
 ## Alerts
 
@@ -54,9 +54,9 @@ Tested day by day on ten years of prices, with costs, at a risk of 0.5% for each
 
 | | These rules | Nifty 50 | The same shares in equal parts |
 |---|---|---|---|
-| All years since 2018, a year | 7.0% | 10.2% | 19.9% |
-| Deepest fall in that time | 13.5% | 38.4% | 37.3% |
-| The last two years, a year | **-2.3%** | 3.2% | 6.4% |
+| All years since 2018, a year | 6.7% | 10.2% | 19.9% |
+| Deepest fall in that time | 14.1% | 38.4% | 37.3% |
+| The last two years, a year | **-2.7%** | 3.2% | 6.4% |
 
 (On 1 January 2027, with the rules that the app starts with.)
 
@@ -64,7 +64,9 @@ So the rules did what you asked first: they kept the risk low. But they earned l
 
 The price ranges are honest: in the last two years about 80% of prices ended inside the 80% range. The direction cannot be foretold: it was right about half the time.
 
-**ETFs.** The same rules earned 2.0% a year on ETFs since 2018, and holding the same ETFs in equal parts 12.4%. In the last two years it was -0.1% against 5.7%. They did keep the deepest fall small: 9% against 27%. So for ETFs the app shows the report, but sends no buying alerts.
+**The score of good and bad shares** is there to explain, not to pick trades. On old prices (without fundamentals, which cannot be tested), good shares fell less in the next three months than bad ones, 14% against 17% at the worst point, but rose hardly more.
+
+**ETFs.** The same rules earned 1.7% a year on ETFs since 2018, and holding the same ETFs in equal parts 12.4%. In the last two years it was -0.7% against 5.7%. They did keep the deepest fall small: 10% against 27%. So for ETFs the app shows the report, but sends no buying alerts.
 
 **Mutual funds.** In 25 tests since 2019, 59 of 100 funds rated good beat the middle fund of their kind in the next year, and 40 of 100 rated bad. But on average both gained about the same. Use the score to avoid weak funds, not to change funds often.
 
